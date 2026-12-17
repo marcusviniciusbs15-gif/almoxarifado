@@ -379,7 +379,7 @@ function enviosView(){
   return `<div class="panel"><h3 style="margin-bottom:8px">Registros neste aparelho</h3><p class="hint">Os que estão esperando saem sozinhos quando houver internet.</p>
     <div class="list">${l.map(it=>`<div class="item"><span class="log-t">${fmtDate(it.criadoEm)}</span><img src="${esc(it.thumb)}" alt="" width="56" height="42">
       <div class="grow"><b>${esc(it.by.nome)}</b> ${esc(it.resumo)}<div class="hint">${it.estado==='erro' ? `<span class="chip bad">Não foi aceito</span> ${esc(it.erro)}` : it.enviado ? '<span class="chip">Enviado</span>' : it.aviso ? `<span class="chip warn">Esperando</span> ${esc(it.aviso)}` : '<span class="chip warn">Esperando internet</span>'}</div></div>
-      ${it.estado==='erro' ? `<button class="btn small danger" data-act="descartar" data-id="${esc(it.id)}">Descartar</button>` : ''}</div>`).join('')}</div>
+      ${it.estado==='erro' ? `<button class="btn small" data-act="retentar" data-id="${esc(it.id)}">Tentar de novo</button> <button class="btn small danger" data-act="descartar" data-id="${esc(it.id)}">Descartar</button>` : ''}</div>`).join('')}</div>
     <button class="btn primary" data-act="enviarAgora" style="margin-top:12px;width:100%" ${S.syncing||!S.online?'disabled':''}>Enviar agora</button></div>`;
 }
 function novoView(){
@@ -389,7 +389,7 @@ function novoView(){
     <div class="field"><label>Foto do produto (obrigatória)</label><div class="photo-pick">
       ${d.thumb ? `<img src="${esc(d.thumb)}" alt="Foto escolhida">` : '<div class="ph">Sem foto ainda</div>'}
       <div><input type="file" id="foto" accept="image/*" capture="environment" hidden><button class="btn primary" data-act="foto">${d.thumb?'Tirar outra foto':'Tirar foto'}</button>
-      <div class="hint">Mostre bem o rótulo e o nome.</div></div></div><div class="err" id="errFoto"></div></div>
+      <div class="hint">Mostre bem o rótulo e o nome.</div></div></div><div class="err" id="errFoto">${esc(d.err||'')}</div></div>
     <div class="field"><label for="f-nome">Nome do produto</label><input type="text" id="f-nome" data-f="nome" value="${esc(d.nome)}" autocomplete="off"></div>
     <div class="row"><div class="field"><label for="f-cat">Categoria</label><select id="f-cat" data-f="categoria">${CATS.map(c=>`<option ${d.categoria===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
     <div class="field"><label for="f-un">Unidade</label><select id="f-un" data-f="unidade">${UNITS.map(c=>`<option ${d.unidade===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div></div>
@@ -419,7 +419,7 @@ function movView(){
     <div class="field"><label>Foto (obrigatória)</label><div class="photo-pick">
       ${m.thumb ? `<img src="${esc(m.thumb)}" alt="Foto escolhida">` : '<div class="ph">Sem foto ainda</div>'}
       <div><input type="file" id="fotoMov" accept="image/*" capture="environment" hidden><button class="btn primary" data-act="fotoMov">${m.thumb?'Tirar outra foto':'Tirar foto'}</button>
-      <div class="hint">Fotografe o produto com a quantidade que está ${ent?'recebendo':'levando'}.</div></div></div><div class="err" id="errMovFoto"></div></div>
+      <div class="hint">Fotografe o produto com a quantidade que está ${ent?'recebendo':'levando'}.</div></div></div><div class="err" id="errMovFoto">${esc(m.err||'')}</div></div>
     <div class="field"><label for="m-o">Observação (opcional)</label><input type="text" id="m-o" data-m="obs" value="${esc(m.obs)}" autocomplete="off" placeholder="Ex.: para a cerca do pasto 3"></div>
     <div class="err" id="errMov" role="alert"></div>
     <button class="btn primary" data-act="salvarMov" style="width:100%">Registrar ${ent?'entrada':'retirada'}</button></div>`;
@@ -479,12 +479,41 @@ function shrink(file, max, q){
 }
 const fotoFresca = f => f.lastModified && (Date.now() - f.lastModified) <= 120000;
 async function lerFoto(file, alvo, errId, thumbMax){
-  const x = document.getElementById(errId);
-  if (!fotoFresca(file)){ if (x) x.textContent = 'Essa foto não foi tirada agora. Toque em "Tirar foto" e fotografe na hora.'; return false; }
+  if (!fotoFresca(file)){ alvo.err = 'Essa foto não foi tirada agora. Toque em "Tirar foto" e fotografe na hora.'; render(); return false; }
   try {
     const full = await shrink(file, 1280, .7), th = await shrink(file, thumbMax, .6);
-    alvo.foto = full.blob; alvo.thumb = th.url; return true;
-  } catch (e) { if (x) x.textContent = 'Não consegui abrir essa foto. Tente de novo.'; return false; }
+    alvo.foto = full.blob; alvo.thumb = th.url; alvo.err = ''; return true;
+  } catch (e) { alvo.err = 'Não consegui abrir essa foto. Tente de novo.'; render(); return false; }
+}
+
+/* câmera dentro do app: só tira foto na hora, sem galeria, e a página não é recarregada */
+function camera(alvo, thumbMax){
+  return new Promise(async resolve => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return resolve('fallback');
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080}}, audio:false}); }
+    catch (e) { return resolve('fallback'); }
+    const ov = document.createElement('div'); ov.id = 'cam';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:1000;background:#000;display:flex;flex-direction:column;';
+    ov.innerHTML = '<video id="camv" playsinline muted autoplay style="flex:1;min-height:0;width:100%;object-fit:contain;background:#000"></video>'
+      + '<div style="display:flex;gap:12px;justify-content:center;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px));background:#000">'
+      + '<button type="button" class="btn" id="camx">Cancelar</button><button type="button" class="btn primary" id="camok" disabled>Tirar foto</button></div>';
+    document.body.appendChild(ov);
+    const v = ov.querySelector('#camv'); v.srcObject = stream;
+    const fim = r => { stream.getTracks().forEach(t => t.stop()); ov.remove(); resolve(r); };
+    v.onloadedmetadata = () => { v.play().catch(()=>{}); ov.querySelector('#camok').disabled = false; };
+    ov.querySelector('#camx').onclick = () => fim(false);
+    ov.querySelector('#camok').onclick = () => {
+      if (!v.videoWidth) return;
+      const desenha = max => { const k = Math.min(1, max / Math.max(v.videoWidth, v.videoHeight)); const c = document.createElement('canvas');
+        c.width = Math.round(v.videoWidth*k); c.height = Math.round(v.videoHeight*k); c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); return c; };
+      const full = desenha(1280), th = desenha(thumbMax);
+      full.toBlob(b => {
+        if (!b){ alvo.err = 'Não consegui tirar a foto. Tente de novo.'; return fim(true); }
+        alvo.foto = b; alvo.thumb = th.toDataURL('image/jpeg', .6); alvo.err = ''; fim(true);
+      }, 'image/jpeg', .7);
+    };
+  });
 }
 
 /* ---------- ações ---------- */
@@ -506,14 +535,23 @@ $app.addEventListener('click', async ev => {
     if (S.tab === 'equipe') await carregarEquipe(); if (S.tab === 'historico' || S.tab === 'resumo') await carregarHist(); }
   else if (a === 'detail'){ S.detail = t.dataset.id; render(); }
   else if (a === 'closeDetail'){ S.detail = null; render(); }
-  else if (a === 'foto'){ document.getElementById('foto').click(); }
+  else if (a === 'foto'){ const r = await camera(S.draft, 280); if (r === 'fallback') document.getElementById('foto').click(); else if (r) render(); }
   else if (a === 'salvarProduto') await saveProduct();
   else if (a === 'movPick'){ S.mov = {pid:t.dataset.id, tipo:'retirada', qtd:'', foto:null, thumb:null, obs:''}; render(); }
   else if (a === 'movBack'){ S.mov = null; render(); }
   else if (a === 'movTipo'){ S.mov.tipo = t.dataset.k; render(); }
-  else if (a === 'fotoMov'){ document.getElementById('fotoMov').click(); }
+  else if (a === 'fotoMov'){ const r = await camera(S.mov, 200); if (r === 'fallback') document.getElementById('fotoMov').click(); else if (r) render(); }
   else if (a === 'salvarMov') await saveMov();
   else if (a === 'enviarAgora') await sync();
+  else if (a === 'retentar'){
+    const alvo = S.fila.find(i => i.id === t.dataset.id);
+    if (alvo){
+      const ids = [alvo.id];
+      if (alvo.tipo === 'produto') S.fila.filter(i => i.tipo === 'mov' && i.estado === 'erro' && i.payload.produto_id === alvo.id).forEach(i => ids.push(i.id));
+      for (const i of S.fila.filter(x => ids.includes(x.id))){ i.estado = ''; i.erro = ''; i.aviso = ''; await IDB.put('fila', i); }
+    }
+    await sync();
+  }
   else if (a === 'descartar'){ await IDB.del('fila', t.dataset.id); S.fila = S.fila.filter(i => i.id !== t.dataset.id); render(); }
   else if (a === 'resetPin'){ S.pinFor = t.dataset.id; render(); }
   else if (a === 'closePin'){ S.pinFor = null; render(); }

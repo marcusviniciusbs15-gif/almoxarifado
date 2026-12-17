@@ -1,5 +1,5 @@
 /* Guarda o aplicativo no aparelho para abrir mesmo sem internet. Só arquivos do próprio site; nada do Supabase. */
-const V = 'almox-v1';
+const V = 'almox-v2';
 const ARQUIVOS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
