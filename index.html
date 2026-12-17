@@ -184,7 +184,7 @@ async function pinLocal(pin, salt){
 const S = { user:null, tab:'produtos', emps:[], prods:[], fila:[], hist:[], equipe:[], online:navigator.onLine, syncing:false,
   loginFor:null, pin:'', loginErr:'', q:'', cat:'', draft:null, mov:null, movQ:'', detail:null, toast:'', pinFor:null,
   persistent:true, falhasLocais:{}, msgEquipe:'',
-  conf:{pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, msg:'', enviada:null, carregando:false} };
+  conf:{pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, fotoExtra:false, zoom:null, msg:'', enviada:null, carregando:false} };
 const canRegister = () => S.user && (S.user.papel === 'admin' || S.user.papel === 'resp');
 const isAdmin = () => S.user && S.user.papel === 'admin';
 
@@ -257,6 +257,7 @@ async function sync(){
       if (!sess){ it.aviso = `${it.by.nome} precisa entrar de novo, com internet.`; continue; }
       try {
         if (it.payload.foto_caminho) await uploadFoto(it.payload.foto_caminho, it.foto);
+        if (it.fotos) for (const f of it.fotos) await uploadFoto(f.caminho, f.blob);
         await rpc({produto:'app_cadastrar_produto', mov:'app_registrar_movimento', conf:'app_conferencia_enviar'}[it.tipo], {p_token:sess.token, d:it.payload});
         it.enviado = true; it.aviso = ''; await IDB.put('fila', it);
       } catch (e) {
@@ -324,7 +325,7 @@ async function submitPin(){
 }
 async function enter(u){
   S.user = u; S.loginFor = null; S.pin = ''; S.loginErr = ''; S.tab = isAdmin() ? 'resumo' : 'produtos';
-  S.prods = (await kvGet('produtos:' + u.id)) || []; S.conf = {pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, msg:'', enviada:null, carregando:false};
+  S.prods = (await kvGet('produtos:' + u.id)) || []; S.conf = {pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, zoom:null, msg:'', enviada:null, carregando:false};
   render(); await refreshProdutos(); sync();
 }
 
@@ -467,6 +468,7 @@ function render(){
     <h2>PIN de ${esc(e.nome)}</h2><p class="hint">De 4 a 6 números. Passe o PIN para a pessoa e peça para não compartilhar.</p>
     <div class="field" style="margin-top:12px"><label for="novoPin">Novo PIN</label><input type="number" inputmode="numeric" id="novoPin" autocomplete="off"></div>
     <div class="err" id="errPin" role="alert"></div><div style="display:grid;gap:10px"><button class="btn primary" data-act="savePin">Salvar PIN</button><button class="btn" data-act="closePin">Cancelar</button></div></div></div>`; }
+  if (S.user && S.conf.zoom) html += `<div class="overlay" data-act="confZoomFechar"><div class="sheet" role="dialog" aria-modal="true" aria-label="Foto da contagem" data-stop="1"><img class="big" src="${esc(S.conf.zoom.src)}" alt="Foto da contagem de ${esc(S.conf.zoom.nome)}"><h2>${esc(S.conf.zoom.nome)}</h2><button class="btn" data-act="confZoomFechar" style="width:100%;margin-top:12px">Fechar</button></div></div>`;
   if (S.toast) html += `<div class="toast" role="status">${esc(S.toast)}</div>`;
   $app.innerHTML = html;
   if (focus){ const el = document.getElementById(focus); if (el && el.tagName === 'INPUT' && el.type !== 'file'){ el.focus(); try{ const n = el.value.length; el.setSelectionRange(n,n);}catch(e){} } }
@@ -537,7 +539,7 @@ $app.addEventListener('click', async ev => {
   else if (a === 'ok') await submitPin();
   else if (a === 'logout'){
     if (S.user){ const sess = await kvGet('sess:' + S.user.id); if (sess && navigator.onLine && !S.fila.some(i => i.by.id === S.user.id && !i.enviado && i.estado !== 'erro')) {/* mantém a sessão do aparelho para envios e para entrar sem internet */} }
-    S.user=null; S.draft=null; S.mov=null; S.detail=null; S.prods=[]; S.conf={pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, msg:'', enviada:null, carregando:false}; render(); refreshEquipe();
+    S.user=null; S.draft=null; S.mov=null; S.detail=null; S.prods=[]; S.conf={pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, zoom:null, msg:'', enviada:null, carregando:false}; render(); refreshEquipe();
   }
   else if (a === 'tab'){ S.tab = t.dataset.k; render();
     if (S.tab === 'conf') await carregarConf();
@@ -556,6 +558,23 @@ $app.addEventListener('click', async ev => {
   else if (a === 'confCancelar') await confCancelar();
   else if (a === 'confVer') await confVer(t.dataset.id);
   else if (a === 'confVoltar'){ S.conf.res = null; render(); }
+  else if (a === 'confZoom'){ const it = S.conf.res && S.conf.res.itens.find(x => x.produto_id === t.dataset.id); if (it && it.foto){ S.conf.zoom = {src:it.foto, nome:it.nome}; render(); } }
+  else if (a === 'confZoomExtra'){ const it = S.conf.res && S.conf.res.itens.find(x => x.produto_id === t.dataset.id); const src = it && (it.fotos_extra||[])[Number(t.dataset.k)]; if (src){ S.conf.zoom = {src, nome:it.nome}; render(); } }
+  else if (a === 'confZoomFechar'){ S.conf.zoom = null; render(); }
+  else if (a === 'fotoExtraDel'){ const f = S.conf.fotos[t.dataset.id]; if (f && f.extras){ f.extras.splice(Number(t.dataset.k), 1); render(); } }
+  else if (a === 'fotoExtra'){
+    const pid = t.dataset.id, f = S.conf.fotos[pid]; if (!f || !f.thumb || (f.extras||[]).length >= 5) return;
+    const tmp = {foto:null, thumb:null, err:''}; const r = await camera(tmp, 520);
+    if (r === 'fallback'){ S.conf.fotoPid = pid; S.conf.fotoExtra = true; document.getElementById('fotoConf').click(); return; }
+    if (tmp.foto && tmp.thumb){ (f.extras || (f.extras = [])).push({foto:tmp.foto, thumb:tmp.thumb}); } else if (tmp.err){ f.err = tmp.err; }
+    render();
+  }
+  else if (a === 'fotoCnt'){
+    const pid = t.dataset.id, alvo = S.conf.fotos[pid] || (S.conf.fotos[pid] = {foto:null, thumb:null, err:''});
+    const r = await camera(alvo, 520);
+    if (r === 'fallback'){ S.conf.fotoPid = pid; document.getElementById('fotoConf').click(); }
+    else render();
+  }
   else if (a === 'enviarConf') await enviarConf();
   else if (a === 'retentar'){
     const alvo = S.fila.find(i => i.id === t.dataset.id);
@@ -585,6 +604,9 @@ $app.addEventListener('change', async ev => {
   const t = ev.target;
   if (t.id === 'cat'){ S.cat = t.value; render(); }
   else if (t.dataset.f === 'categoria' && S.draft){ S.draft.categoria = t.value; render(); }
+  else if (t.id === 'fotoConf' && t.files[0] && S.conf.fotoPid){ const pid = S.conf.fotoPid, extra = S.conf.fotoExtra; S.conf.fotoExtra = false;
+    if (extra){ const f = S.conf.fotos[pid], tmp = {foto:null, thumb:null, err:''}; await lerFoto(t.files[0], tmp, 'errConf', 520); if (f && tmp.foto && tmp.thumb) (f.extras || (f.extras = [])).push({foto:tmp.foto, thumb:tmp.thumb}); else if (f && tmp.err) f.err = tmp.err; t.value = ''; render(); }
+    else { const alvo = S.conf.fotos[pid] || (S.conf.fotos[pid] = {foto:null, thumb:null, err:''}); await lerFoto(t.files[0], alvo, 'errConf', 520); t.value = ''; render(); } }
   else if (t.id === 'fotoMov' && t.files[0]){ const ok = await lerFoto(t.files[0], S.mov, 'errMovFoto', 200); t.value = ''; if (ok) render(); }
   else if (t.id === 'foto' && t.files[0]){ const ok = await lerFoto(t.files[0], S.draft, 'errFoto', 280); t.value = ''; if (ok) render(); }
 });
@@ -638,7 +660,7 @@ async function refreshConf(){
   const t = await tok(); if (!t) return;
   try {
     const c = await rpc('app_conferencia_pendente', {p_token:t}); S.online = true;
-    if (c && (!S.conf.pend || S.conf.pend.id !== c.id)){ S.conf.vals = {}; S.conf.tempos = {}; }
+    if (c && (!S.conf.pend || S.conf.pend.id !== c.id)){ S.conf.vals = {}; S.conf.tempos = {}; S.conf.fotos = {}; }
     S.conf.pend = c;
     if (!c) S.conf.enviada = null;
     if (S.user.papel === 'resp') S.conf.ultima = await rpc('app_conferencia_minha', {p_token:t});
@@ -663,10 +685,17 @@ function contagemForm(c, podeCancelar){
   if (S.conf.enviada === c.id) return `<div class="panel"><h2>Contagem enviada</h2><p class="hint">A contagem saiu deste aparelho. Se ainda não chegou ao servidor, ela aparece na aba Envios e sai sozinha quando houver internet.</p></div>`;
   const itens = c.itens;
   return `<div class="panel"><h2 style="margin-bottom:6px">Conferência nº ${c.numero}</h2>
-    <p class="hint" style="margin-bottom:14px">Confira cada produto abaixo, conte o que há de verdade e digite a quantidade. Se não houver nenhum, digite 0.</p>
-    <div class="list">${itens.map(i=>`<div class="item">${i.miniatura?`<img src="${esc(i.miniatura)}" alt="Foto de ${esc(i.nome)}" style="width:96px;height:72px;object-fit:cover;border-radius:8px">`:`<div class="noimg" aria-hidden="true">${esc((i.nome||'?').slice(0,1).toUpperCase())}</div>`}
-      <div class="grow"><b>${esc(i.nome)}</b><div class="hint">Contar em: ${esc(i.unidade)}</div></div>
-      <input type="number" step="any" inputmode="decimal" min="0" id="cnt-${esc(i.produto_id)}" data-cnt="${esc(i.produto_id)}" value="${esc(S.conf.vals[i.produto_id] ?? '')}" style="width:6.5rem" aria-label="Quantidade contada de ${esc(i.nome)}"></div>`).join('')}</div>
+    <p class="hint" style="margin-bottom:14px">Para cada produto: conte o que há de verdade, tire uma <b>foto mostrando a quantidade</b> e digite o número. Se não houver nenhum, fotografe o lugar vazio e digite 0.</p>
+    <input type="file" id="fotoConf" accept="image/*" capture="environment" hidden>
+    <div class="list">${itens.map(i=>{ const f = S.conf.fotos[i.produto_id]; return `<div class="item" style="align-items:flex-start;flex-wrap:wrap">
+      ${i.miniatura?`<img src="${esc(i.miniatura)}" alt="Foto de ${esc(i.nome)}" style="width:96px;height:72px;object-fit:cover;border-radius:8px">`:`<div class="noimg" aria-hidden="true">${esc((i.nome||'?').slice(0,1).toUpperCase())}</div>`}
+      <div class="grow" style="min-width:8rem"><b>${esc(i.nome)}</b><div class="hint">Contar em: ${esc(i.unidade)}</div>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap">${f && f.thumb ? `<img src="${esc(f.thumb)}" alt="Foto da contagem de ${esc(i.nome)}" style="width:72px;height:54px;object-fit:cover;border-radius:8px">` : ''}
+        <button type="button" class="btn small ${f && f.thumb ? '' : 'primary'}" data-act="fotoCnt" data-id="${esc(i.produto_id)}">${f && f.thumb ? 'Refazer foto' : 'Tirar foto da contagem'}</button></div>
+        ${f && f.thumb ? `<div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">${(f.extras||[]).map((x,k)=>`<span style="position:relative;display:inline-block"><img src="${esc(x.thumb)}" alt="Foto extra ${k+1} de ${esc(i.nome)}" style="width:72px;height:54px;object-fit:cover;border-radius:8px;display:block"><button type="button" data-act="fotoExtraDel" data-id="${esc(i.produto_id)}" data-k="${k}" aria-label="Apagar foto extra ${k+1}" style="position:absolute;top:-6px;right:-6px;width:24px;height:24px;border-radius:50%;border:0;background:#b3261e;color:#fff;font-weight:700;line-height:1">×</button></span>`).join('')}
+          ${(f.extras||[]).length < 5 ? `<button type="button" class="btn small" data-act="fotoExtra" data-id="${esc(i.produto_id)}">+ Outra foto${(f.extras||[]).length ? ' ('+(f.extras.length+1)+' de 6)' : ' (muitas unidades)'}</button>` : '<span class="hint">Máximo de 6 fotos.</span>'}</div>` : ''}
+        ${f && f.err ? `<div class="err">${esc(f.err)}</div>` : ''}</div>
+      <input type="number" step="any" inputmode="decimal" min="0" id="cnt-${esc(i.produto_id)}" data-cnt="${esc(i.produto_id)}" value="${esc(S.conf.vals[i.produto_id] ?? '')}" style="width:6.5rem" aria-label="Quantidade contada de ${esc(i.nome)}"></div>`; }).join('')}</div>
     <div class="err" id="errConf" role="alert">${esc(S.conf.msg)}</div>
     <div style="display:grid;gap:10px;margin-top:12px"><button class="btn primary" data-act="enviarConf">Enviar contagem</button>${podeCancelar?'<button class="btn" data-act="confCancelar">Cancelar esta conferência</button>':''}</div></div>`;
 }
@@ -687,7 +716,9 @@ function confView(){
       <p class="hint">${r.enviada_em ? fmtDate(r.enviada_em) : ''} · ${r.modo === 'sozinho' ? 'contada sozinho por' : 'contada junto, em nome de'} ${esc(r.contada_por || '—')}</p>
       <p style="margin:10px 0">${n('faltou') ? `<span class="chip bad">${n('faltou')} faltou</span> ` : ''}${n('sobrou') ? `<span class="chip warn">${n('sobrou')} sobrou</span> ` : ''}<span class="chip">${n('bateu')} bateu</span></p>
       <p class="hint">"Sistema" é o que os registros diziam na hora em que cada produto foi contado.</p>
-      <div class="list">${r.itens.map(i=>`<div class="item" style="align-items:flex-start">${i.miniatura?`<img src="${esc(i.miniatura)}" alt="" style="width:72px;height:54px;object-fit:cover;border-radius:8px">`:''}
+      <div class="list">${r.itens.map(i=>`<div class="item" style="align-items:flex-start;flex-wrap:wrap">${i.miniatura?`<img src="${esc(i.miniatura)}" alt="Produto" style="width:72px;height:54px;object-fit:cover;border-radius:8px">`:''}
+        ${i.foto?`<button type="button" data-act="confZoom" data-id="${esc(i.produto_id)}" aria-label="Ampliar a foto da contagem de ${esc(i.nome)}" style="border:0;padding:0;background:none"><img src="${esc(i.foto)}" alt="Foto da contagem" style="width:120px;height:90px;object-fit:cover;border-radius:8px;border:2px solid var(--line)"></button>`:''}
+        ${(i.fotos_extra||[]).map((src,k)=>`<img src="${esc(src)}" alt="Foto extra ${k+1} da contagem" data-act="confZoomExtra" data-id="${esc(i.produto_id)}" data-k="${k}" style="width:72px;height:54px;object-fit:cover;border-radius:8px;border:2px solid var(--line)">`).join('')}
         <div class="grow"><b>${esc(i.nome)}</b><div class="hint">Sistema: ${fmtQ(i.esperado)} ${un(i.unidade)} · Contado: ${fmtQ(i.contado)} ${un(i.unidade)}</div>
         ${i.movimentos && i.movimentos.length ? `<div class="hint" style="margin-top:6px"><b>Últimos registros:</b><br>${i.movimentos.map(m=>`${esc(m.quem)} ${m.tipo==='entrada'?'deu entrada em':'retirou'} ${fmtQ(m.quantidade)} · ${fmtDate(m.quando)}`).join('<br>')}</div>` : ''}</div>
         ${i.situacao==='faltou' ? `<span class="chip bad">Faltou ${fmtQ(Math.abs(i.diferenca))}</span>` : i.situacao==='sobrou' ? `<span class="chip warn">Sobrou ${fmtQ(i.diferenca)}</span>` : '<span class="chip">Bateu</span>'}</div>`).join('')}</div></div>`;
@@ -728,15 +759,20 @@ async function confVer(id){
 }
 async function enviarConf(){
   const c = S.conf.pend; if (!c) return;
-  const falta = c.itens.filter(i => S.conf.vals[i.produto_id] === undefined || S.conf.vals[i.produto_id] === '' || !(Number(S.conf.vals[i.produto_id]) >= 0));
-  if (falta.length){ S.conf.msg = 'Falta contar: ' + falta.map(i => i.nome).join(', ') + '.'; render(); return; }
+  const semNum = c.itens.filter(i => S.conf.vals[i.produto_id] === undefined || S.conf.vals[i.produto_id] === '' || !(Number(S.conf.vals[i.produto_id]) >= 0));
+  if (semNum.length){ S.conf.msg = 'Falta contar: ' + semNum.map(i => i.nome).join(', ') + '.'; render(); return; }
+  const semFoto = c.itens.filter(i => !(S.conf.fotos[i.produto_id] && S.conf.fotos[i.produto_id].foto));
+  if (semFoto.length){ S.conf.msg = 'Falta a foto da contagem de: ' + semFoto.map(i => i.nome).join(', ') + '.'; render(); return; }
   S.conf.msg = '';
-  const agora = new Date().toISOString();
-  const payload = {conferencia_id:c.id, itens:c.itens.map(i => ({produto_id:i.produto_id, contado:Number(S.conf.vals[i.produto_id]), contado_em:S.conf.tempos[i.produto_id] || agora}))};
+  const agora = new Date().toISOString(), fotos = [];
+  const itens = c.itens.map(i => { const f = S.conf.fotos[i.produto_id], caminho = `conferencia/${uid()}.jpg`; fotos.push({caminho, blob:f.foto});
+    const extras = (f.extras || []).map(x => { const c2 = `conferencia/${uid()}.jpg`; fotos.push({caminho:c2, blob:x.foto}); return {caminho:c2, miniatura:x.thumb}; });
+    return {produto_id:i.produto_id, contado:Number(S.conf.vals[i.produto_id]), contado_em:S.conf.tempos[i.produto_id] || agora, foto_caminho:caminho, miniatura:f.thumb, fotos_extra:extras}; });
+  const payload = {conferencia_id:c.id, itens};
   S.conf.enviada = c.id;
-  await enfileirar({id:uid(), tipo:'conf', by:{id:S.user.id, nome:S.user.nome}, payload, foto:null, thumb:null, criadoEm:Date.now(), estado:'pendente',
+  await enfileirar({id:uid(), tipo:'conf', by:{id:S.user.id, nome:S.user.nome}, payload, foto:null, fotos, thumb:null, criadoEm:Date.now(), estado:'pendente',
     resumo:`enviou a contagem da conferência nº ${c.numero}`});
-  S.conf.vals = {}; S.conf.tempos = {};
+  S.conf.vals = {}; S.conf.tempos = {}; S.conf.fotos = {};
   toast(S.online ? 'Contagem enviada' : 'Contagem guardada no aparelho. Sai quando voltar a internet.');
   if (!isAdmin()) S.tab = 'produtos';
 }
