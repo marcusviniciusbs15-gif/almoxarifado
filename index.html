@@ -592,6 +592,17 @@ $app.addEventListener('click', async ev => {
   else if (a === 'toggleEmp') await toggleEmp(t.dataset.id);
   else if (a === 'addEmp') await addEmp();
 });
+/* teclado do computador/tablet com teclado: números, Backspace, Enter e Esc na tela do PIN */
+document.addEventListener('keydown', ev => {
+  if (S.user || !S.loginFor || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const tg = ev.target && ev.target.tagName; if (tg === 'INPUT' || tg === 'TEXTAREA' || tg === 'SELECT') return;
+  const e = S.emps.find(x => x.id === S.loginFor); if (!e || !e.tem_pin) return;
+  if (/^[0-9]$/.test(ev.key)){ ev.preventDefault(); if (S.pin.length < 6){ S.pin += ev.key; S.loginErr = ''; render(); } }
+  else if (ev.key === 'Backspace'){ ev.preventDefault(); S.pin = S.pin.slice(0, -1); render(); }
+  else if (ev.key === 'Delete'){ ev.preventDefault(); S.pin = ''; render(); }
+  else if (ev.key === 'Enter'){ ev.preventDefault(); submitPin(); }
+  else if (ev.key === 'Escape'){ ev.preventDefault(); S.loginFor = null; S.pin = ''; S.loginErr = ''; render(); }
+});
 $app.addEventListener('input', ev => {
   const t = ev.target;
   if (t.id === 'q'){ S.q = t.value; render(); }
