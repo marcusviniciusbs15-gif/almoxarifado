@@ -116,6 +116,7 @@ const fmtDate = t => new Date(t).toLocaleString('pt-BR', {day:'2-digit',month:'2
 const fmtQ = n => Number(n || 0).toLocaleString('pt-BR', {maximumFractionDigits:3});
 const CATS = ['Veterinário','EPI','Combustível e óleo','Máquinas e peças','Cerca elétrica','Ração e nutrição','Outros'];
 const UNITS = ['unidade','caixa','frasco','litro','kg','saco','metro','rolo','par'];
+const LOCAIS_PADRAO = ['Vale do Arraia', 'Umuarama'];
 const ROLE = {admin:'Administrador', resp:'Responsável pelo almoxarifado', func:'Funcionário'};
 const ERROS = {sessao_invalida:'Entre de novo, com internet.', sem_permissao:'Você não tem permissão para isso.', foto_obrigatoria:'A foto é obrigatória.',
   dados_invalidos:'Dados inválidos.', produto_inexistente:'O produto não existe no sistema.', pin_invalido:'PIN inválido (4 a 6 números).',
@@ -186,7 +187,7 @@ async function pinLocal(pin, salt){
 /* ---------- estado ---------- */
 const S = { user:null, tab:'produtos', emps:[], prods:[], fila:[], hist:[], equipe:[], online:navigator.onLine, syncing:false,
   loginFor:null, pin:'', loginErr:'', q:'', cat:'', draft:null, mov:null, movQ:'', detail:null, toast:'', pinFor:null,
-  persistent:true, falhasLocais:{}, msgEquipe:'', local:null, locais:[],
+  persistent:true, falhasLocais:{}, msgEquipe:'', local:null, locais:[], loginLocal:null,
   conf:{pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, fotoExtra:false, zoom:null, msg:'', enviada:null, carregando:false} };
 const canRegister = () => S.user && (S.user.papel === 'admin' || S.user.papel === 'resp');
 const isAdmin = () => S.user && S.user.papel === 'admin';
@@ -304,9 +305,17 @@ function loginView(){
   if (!S.loginFor){
     if (!act.length) return `<header class="top"><div class="brand">Almoxarifado<small>Vale do Arraia e Umuarama</small></div></header>${off}
       <div class="panel empty"><h2>Conectando…</h2><p>Na primeira vez, o aparelho precisa de internet para carregar a lista de pessoas.</p><button class="btn primary" data-act="tentar">Tentar de novo</button></div>`;
-    return `<header class="top"><div class="brand">Almoxarifado<small>Vale do Arraia e Umuarama</small></div></header>${off}
+    const locais = [...new Set([...LOCAIS_PADRAO, ...act.map(e => e.local).filter(Boolean)])];
+    if (!S.loginLocal || !locais.includes(S.loginLocal)){
+      return `<header class="top"><div class="brand">Almoxarifado<small>Fazendas Vale do Arraia e Umuarama</small></div></header>${off}
+      <div class="panel"><h2>Qual almoxarifado?</h2><p class="hint">Escolha o almoxarifado em que você vai trabalhar.</p>
+      <div class="names" style="margin-top:14px">${locais.map(l => `<button class="name-btn" data-act="pickLocal" data-nome="${esc(l)}" style="min-height:96px;font-size:1.3rem">${esc(l)}<small>Toque para entrar</small></button>`).join('')}</div></div>`;
+    }
+    const daqui = act.filter(e => !e.local || e.local === S.loginLocal);
+    return `<header class="top"><div class="brand">Almoxarifado<small>${esc(S.loginLocal)}</small></div></header>${off}
       <div class="panel"><h2>Quem é você?</h2><p class="hint">Toque no seu nome e digite seu PIN.</p>
-      <div class="names" style="margin-top:14px">${act.map(e=>`<button class="name-btn" data-act="pick" data-id="${esc(e.id)}">${esc(e.nome)}<small>${esc(ROLE[e.papel] || '')}${e.local ? ' · ' + esc(e.local) : ''}</small></button>`).join('')}</div></div>`;
+      <div class="names" style="margin-top:14px">${daqui.map(e=>`<button class="name-btn" data-act="pick" data-id="${esc(e.id)}">${esc(e.nome)}<small>${esc(ROLE[e.papel] || '')}</small></button>`).join('')}</div>
+      <button class="btn" data-act="trocarLocalLogin" style="margin-top:16px">← Trocar de almoxarifado</button></div>`;
   }
   const e = S.emps.find(x => x.id === S.loginFor);
   if (!e.tem_pin) return `<div class="login panel"><h2>Olá, ${esc(e.nome.split(' ')[0])}</h2><p>Você ainda não tem PIN. Peça ao administrador para criar o seu.</p><button class="btn" data-act="back">Voltar</button></div>`;
@@ -352,7 +361,9 @@ async function enter(u){
   S.user = u; S.loginFor = null; S.pin = ''; S.loginErr = ''; S.tab = isAdmin() ? 'resumo' : 'produtos';
   const lc = await kvGet('local:' + u.id); S.local = lc ? lc.local : null; S.locais = lc ? (lc.locais || []) : [];
   S.prods = (await kvGet(prodKey(u.id, S.local && S.local.id))) || (S.local ? [] : (await kvGet('produtos:' + u.id)) || []); S.conf = {pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, zoom:null, msg:'', enviada:null, carregando:false};
-  render(); await refreshProdutos(); sync();
+  render(); await refreshProdutos();
+  if (isAdmin() && S.loginLocal && S.local && S.local.nome !== S.loginLocal){ const l = S.locais.find(x => x.nome === S.loginLocal); if (l) await trocarLocal(l.id); }
+  sync();
 }
 
 /* ---------- telas ---------- */
@@ -561,6 +572,8 @@ $app.addEventListener('click', async ev => {
   if ((t.dataset.act === 'closeDetail' || t.dataset.act === 'closePin') && ev.target.closest('[data-stop]') && !ev.target.closest('button[data-act]')) return;
   const a = t.dataset.act;
   if (a === 'tentar'){ await refreshEquipe(); render(); }
+  else if (a === 'pickLocal'){ S.loginLocal = t.dataset.nome; render(); }
+  else if (a === 'trocarLocalLogin'){ S.loginLocal = null; render(); }
   else if (a === 'pick'){ S.loginFor = t.dataset.id; S.pin=''; S.loginErr=''; render(); }
   else if (a === 'back'){ S.loginFor=null; S.pin=''; S.loginErr=''; render(); }
   else if (a === 'key'){ if (S.pin.length < 6){ S.pin += t.dataset.k; S.loginErr=''; render(); } }
