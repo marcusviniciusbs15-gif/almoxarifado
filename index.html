@@ -29,6 +29,9 @@ h1,h2,h3{margin:0;text-wrap:balance}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
 .wrap{max-width:960px;margin:0 auto}
+div.localbar{display:flex;align-items:center;gap:10px;margin:0 0 10px;padding:10px 12px;border:2px solid var(--accent);border-radius:12px;background:var(--surface)}
+div.localbar label{font-weight:700}
+div.localbar select{flex:1;min-width:0;font-size:1rem;padding:10px;border-radius:10px}
 header.top{display:flex;align-items:center;gap:12px;padding:14px 0;flex-wrap:wrap}
 header.top .brand{font-weight:700;font-size:1.15rem;flex:1;min-width:180px}
 header.top .brand small{display:block;font-weight:500;font-size:.78rem;color:var(--muted)}
@@ -116,7 +119,7 @@ const UNITS = ['unidade','caixa','frasco','litro','kg','saco','metro','rolo','pa
 const ROLE = {admin:'Administrador', resp:'Responsável pelo almoxarifado', func:'Funcionário'};
 const ERROS = {sessao_invalida:'Entre de novo, com internet.', sem_permissao:'Você não tem permissão para isso.', foto_obrigatoria:'A foto é obrigatória.',
   dados_invalidos:'Dados inválidos.', produto_inexistente:'O produto não existe no sistema.', pin_invalido:'PIN inválido (4 a 6 números).',
-  conferencia_aberta:'Já existe uma conferência aberta.', sem_produtos:'Não há produtos cadastrados.', contagem_incompleta:'Faltou contar algum produto.', conferencia_cancelada:'Essa conferência foi cancelada.'};
+  conferencia_aberta:'Já existe uma conferência aberta.', sem_produtos:'Não há produtos cadastrados.', contagem_incompleta:'Faltou contar algum produto.', conferencia_cancelada:'Essa conferência foi cancelada.', sem_local:'Você ainda não foi ligado a um almoxarifado. Avise o administrador.'};
 const traduz = c => ERROS[c] || ('Erro: ' + c);
 
 /* ---------- armazenamento no aparelho (IndexedDB, com reserva em memória) ---------- */
@@ -183,7 +186,7 @@ async function pinLocal(pin, salt){
 /* ---------- estado ---------- */
 const S = { user:null, tab:'produtos', emps:[], prods:[], fila:[], hist:[], equipe:[], online:navigator.onLine, syncing:false,
   loginFor:null, pin:'', loginErr:'', q:'', cat:'', draft:null, mov:null, movQ:'', detail:null, toast:'', pinFor:null,
-  persistent:true, falhasLocais:{}, msgEquipe:'',
+  persistent:true, falhasLocais:{}, msgEquipe:'', local:null, locais:[],
   conf:{pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, fotoExtra:false, zoom:null, msg:'', enviada:null, carregando:false} };
 const canRegister = () => S.user && (S.user.papel === 'admin' || S.user.papel === 'resp');
 const isAdmin = () => S.user && S.user.papel === 'admin';
@@ -226,11 +229,33 @@ async function refreshEquipe(){
   try { const e = await rpc('app_listar_equipe'); S.emps = e; await kvSet('equipe', e); S.online = true; if (!S.user) render(); }
   catch (e) { if (e.rede) S.online = false; }
 }
+const prodKey = (uid, lid) => 'produtos:' + uid + (lid ? ':' + lid : '');
+const nomeLocal = () => (S.local && S.local.nome) || 'Fazenda Vale do Arraia';
+async function refreshLocal(token){
+  try {
+    const r = await rpc('app_local_info', {p_token:token});
+    if (r && r.ok){ S.local = r.local; S.locais = r.locais || []; await kvSet('local:' + S.user.id, {local:S.local, locais:S.locais}); }
+  } catch (e) { if (e.rede) S.online = false; }
+}
+async function trocarLocal(id){
+  if (!S.user || !isAdmin() || (S.local && S.local.id === id)) return;
+  if (!navigator.onLine){ toast('Precisa de internet para trocar de almoxarifado.'); render(); return; }
+  try {
+    await rpc('app_trocar_local', {p_token: await tok(), p_local:id});
+    const novo = S.locais.find(l => l.id === id); S.local = novo;
+    await kvSet('local:' + S.user.id, {local:S.local, locais:S.locais});
+    S.prods = (await kvGet(prodKey(S.user.id, id))) || []; S.hist = []; S.detail = null; S.draft = null; S.mov = null; S.q = ''; S.cat = '';
+    S.conf = {pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, fotoExtra:false, zoom:null, msg:'', enviada:null, carregando:false};
+    render(); await refreshProdutos();
+    if (S.tab === 'historico') await carregarHist();
+  } catch (e) { toast(e.rede ? 'Sem internet.' : traduz(e.erro)); render(); }
+}
 async function refreshProdutos(){
   if (!S.user) return false;
   const sess = await kvGet('sess:' + S.user.id); if (!sess) return false;
   try {
-    const p = await rpc('app_produtos', {p_token:sess.token}); S.prods = p; await kvSet('produtos:' + S.user.id, p); S.online = true;
+    await refreshLocal(sess.token);
+    const p = await rpc('app_produtos', {p_token:sess.token}); S.prods = p; await kvSet(prodKey(S.user.id, S.local && S.local.id), p); S.online = true;
     for (const it of S.fila.filter(i => i.enviado)){ await IDB.del('fila', it.id); }
     S.fila = S.fila.filter(i => !i.enviado);
     await refreshConf();
@@ -277,11 +302,11 @@ function loginView(){
   const act = [...S.emps].sort((a,b) => a.nome.localeCompare(b.nome,'pt'));
   const off = !S.online ? '<div class="banner">Sem internet. Quem já entrou neste aparelho antes consegue entrar.</div>' : '';
   if (!S.loginFor){
-    if (!act.length) return `<header class="top"><div class="brand">Almoxarifado<small>Fazenda Vale do Arraia</small></div></header>${off}
+    if (!act.length) return `<header class="top"><div class="brand">Almoxarifado<small>Vale do Arraia e Umuarama</small></div></header>${off}
       <div class="panel empty"><h2>Conectando…</h2><p>Na primeira vez, o aparelho precisa de internet para carregar a lista de pessoas.</p><button class="btn primary" data-act="tentar">Tentar de novo</button></div>`;
-    return `<header class="top"><div class="brand">Almoxarifado<small>Fazenda Vale do Arraia</small></div></header>${off}
+    return `<header class="top"><div class="brand">Almoxarifado<small>Vale do Arraia e Umuarama</small></div></header>${off}
       <div class="panel"><h2>Quem é você?</h2><p class="hint">Toque no seu nome e digite seu PIN.</p>
-      <div class="names" style="margin-top:14px">${act.map(e=>`<button class="name-btn" data-act="pick" data-id="${esc(e.id)}">${esc(e.nome)}<small>${esc(ROLE[e.papel] || '')}</small></button>`).join('')}</div></div>`;
+      <div class="names" style="margin-top:14px">${act.map(e=>`<button class="name-btn" data-act="pick" data-id="${esc(e.id)}">${esc(e.nome)}<small>${esc(ROLE[e.papel] || '')}${e.local ? ' · ' + esc(e.local) : ''}</small></button>`).join('')}</div></div>`;
   }
   const e = S.emps.find(x => x.id === S.loginFor);
   if (!e.tem_pin) return `<div class="login panel"><h2>Olá, ${esc(e.nome.split(' ')[0])}</h2><p>Você ainda não tem PIN. Peça ao administrador para criar o seu.</p><button class="btn" data-act="back">Voltar</button></div>`;
@@ -325,7 +350,8 @@ async function submitPin(){
 }
 async function enter(u){
   S.user = u; S.loginFor = null; S.pin = ''; S.loginErr = ''; S.tab = isAdmin() ? 'resumo' : 'produtos';
-  S.prods = (await kvGet('produtos:' + u.id)) || []; S.conf = {pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, zoom:null, msg:'', enviada:null, carregando:false};
+  const lc = await kvGet('local:' + u.id); S.local = lc ? lc.local : null; S.locais = lc ? (lc.locais || []) : [];
+  S.prods = (await kvGet(prodKey(u.id, S.local && S.local.id))) || (S.local ? [] : (await kvGet('produtos:' + u.id)) || []); S.conf = {pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, zoom:null, msg:'', enviada:null, carregando:false};
   render(); await refreshProdutos(); sync();
 }
 
@@ -339,9 +365,10 @@ function shell(body){
   else if (S.user.papel === 'resp' && (S.conf.pend || S.conf.ultima)) tabs.push(['conf', S.conf.pend ? 'Conferência •' : 'Conferência']);
   const n = aEnviar().length;
   const st = `${S.online ? 'Conectado' : 'Sem internet'}${n ? ` · ${n} para enviar` : ''}${S.syncing ? ' · enviando…' : ''}`;
-  return `<header class="top"><div class="brand">Almoxarifado<small>Fazenda Vale do Arraia</small></div>
+  return `<header class="top"><div class="brand">Almoxarifado<small>${esc(nomeLocal())}</small></div>
     <button class="status ${S.online ? '' : 'off'}" data-act="tab" data-k="envios" aria-label="Estado da conexão">${esc(st)}</button>
     <span class="who">${esc(S.user.nome)} · ${esc(ROLE[S.user.papel])}</span><button class="btn small" data-act="logout">Sair</button></header>
+    ${isAdmin() && S.locais.length > 1 ? `<div class="localbar"><label for="trocaLocal">Almoxarifado</label><select id="trocaLocal" aria-label="Escolher almoxarifado">${S.locais.map(l=>`<option value="${esc(l.id)}" ${S.local && S.local.id===l.id?'selected':''}>${esc(l.nome)}</option>`).join('')}</select></div>` : ''}
     ${S.persistent ? '' : '<div class="banner">Este navegador não deixou guardar dados no aparelho. Os registros feitos sem internet podem se perder.</div>'}
     ${S.sessaoExpirou ? '<div class="banner">Sua sessão venceu. Saia e entre de novo, com internet, para atualizar e enviar.</div>' : ''}
     <nav class="tabs" role="tablist">${tabs.map(([k,l])=>`<button class="tab" role="tab" aria-selected="${S.tab===k}" data-act="tab" data-k="${k}">${l}</button>`).join('')}</nav>${body}`;
@@ -437,11 +464,13 @@ function equipeView(){
   if (!S.equipe.length) return `<div class="panel empty"><h2>${S.online ? 'Carregando…' : 'Sem internet'}</h2><p>${S.online ? '' : 'A equipe só pode ser editada com internet.'}</p></div>`;
   return `<div class="panel"><h3 style="margin-bottom:8px">Equipe</h3><p class="hint">Cada pessoa entra com o próprio PIN. Os PINs ficam guardados de forma embaralhada, nem você consegue ver.</p>
     ${S.msgEquipe ? `<div class="err" role="alert">${esc(S.msgEquipe)}</div>` : ''}
-    <div class="list">${S.equipe.map(e=>`<div class="item"><div class="grow"><b>${esc(e.nome)}</b>${e.ativo?'':' <span class="chip bad">sem acesso</span>'}<div class="hint">${esc(ROLE[e.papel])} · ${e.tem_pin?'PIN criado':'sem PIN'}</div></div>
+    <div class="list">${S.equipe.map(e=>`<div class="item"><div class="grow"><b>${esc(e.nome)}</b>${e.ativo?'':' <span class="chip bad">sem acesso</span>'}<div class="hint">${esc(ROLE[e.papel])}${e.local ? ' · ' + esc(e.local) : (e.papel === 'admin' ? ' · todos os almoxarifados' : '')} · ${e.tem_pin?'PIN criado':'sem PIN'}</div>
+      ${e.papel !== 'admin' && S.locais.length > 1 ? `<select data-emp-local="${esc(e.id)}" aria-label="Almoxarifado de ${esc(e.nome)}" style="margin-top:6px;max-width:100%">${S.locais.map(l=>`<option value="${esc(l.id)}" ${e.local_id===l.id?'selected':''}>${esc(l.nome)}</option>`).join('')}</select>` : ''}</div>
       <button class="btn small" data-act="resetPin" data-id="${esc(e.id)}">${e.tem_pin?'Trocar PIN':'Criar PIN'}</button>
       ${e.id===S.user.id?'':`<button class="btn small" data-act="toggleEmp" data-id="${esc(e.id)}">${e.ativo?'Tirar acesso':'Dar acesso'}</button>`}</div>`).join('')}</div>
     <div class="row" style="margin-top:16px;align-items:end"><div class="field" style="margin:0"><label for="novoNome">Nova pessoa</label><input type="text" id="novoNome" placeholder="Nome"></div>
     <div class="field" style="margin:0"><label for="novoPapel">Cargo</label><select id="novoPapel"><option value="func">Funcionário</option><option value="resp">Responsável</option><option value="admin">Administrador</option></select></div></div>
+    ${S.locais.length > 1 ? `<div class="field" style="margin-top:12px"><label for="novoLocal">Almoxarifado (não vale para administrador)</label><select id="novoLocal">${S.locais.map(l=>`<option value="${esc(l.id)}" ${S.local && S.local.id===l.id?'selected':''}>${esc(l.nome)}</option>`).join('')}</select></div>` : ''}
     <button class="btn primary" data-act="addEmp" style="margin-top:12px">Adicionar</button></div>`;
 }
 function detailView(){
@@ -613,7 +642,11 @@ $app.addEventListener('input', ev => {
 });
 $app.addEventListener('change', async ev => {
   const t = ev.target;
-  if (t.id === 'cat'){ S.cat = t.value; render(); }
+  if (t.id === 'trocaLocal'){ await trocarLocal(t.value); }
+  else if (t.dataset.empLocal){ const e = S.equipe.find(x => x.id === t.dataset.empLocal);
+    try { await rpc('app_salvar_funcionario', {p_token: await tok(), p_id:e.id, p_nome:e.nome, p_papel:e.papel, p_ativo:e.ativo, p_local:t.value}); await carregarEquipe(); refreshEquipe(); toast('Almoxarifado de ' + e.nome.split(' ')[0] + ' mudou. Ele precisa entrar de novo.'); }
+    catch (err) { S.msgEquipe = err.rede ? 'Sem internet.' : traduz(err.erro); render(); } }
+  else if (t.id === 'cat'){ S.cat = t.value; render(); }
   else if (t.dataset.f === 'categoria' && S.draft){ S.draft.categoria = t.value; render(); }
   else if (t.id === 'fotoConf' && t.files[0] && S.conf.fotoPid){ const pid = S.conf.fotoPid, extra = S.conf.fotoExtra; S.conf.fotoExtra = false;
     if (extra){ const f = S.conf.fotos[pid], tmp = {foto:null, thumb:null, err:''}; await lerFoto(t.files[0], tmp, 'errConf', 520); if (f && tmp.foto && tmp.thumb) (f.extras || (f.extras = [])).push({foto:tmp.foto, thumb:tmp.thumb}); else if (f && tmp.err) f.err = tmp.err; t.value = ''; render(); }
@@ -636,7 +669,7 @@ async function saveProduct(){
   if (!(q >= 0) || !(m >= 0)){ err.textContent = 'Quantidade e mínimo não podem ser negativos.'; return; }
   const id = uid();
   const payload = {id, nome, categoria:d.categoria, principio: d.categoria==='Veterinário' ? d.principio.trim() : '', unidade:d.unidade,
-    quantidade:q, minimo:m, foto_caminho:`cadastro/${id}.jpg`, miniatura:d.thumb};
+    quantidade:q, minimo:m, foto_caminho:`cadastro/${id}.jpg`, miniatura:d.thumb, local_id:(S.local && S.local.id) || null};
   await enfileirar({id, tipo:'produto', by:{id:S.user.id, nome:S.user.nome}, payload, foto:d.foto, thumb:d.thumb, criadoEm:Date.now(), estado:'pendente',
     resumo:`cadastrou ${nome} com ${fmtQ(q)} ${d.unidade}`});
   S.draft = null; S.tab = 'produtos'; toast(S.online ? 'Produto salvo' : 'Produto salvo no aparelho. Sai quando voltar a internet.');
@@ -812,13 +845,13 @@ async function savePin(){
 }
 async function toggleEmp(id){
   const e = S.equipe.find(x => x.id === id);
-  try { await rpc('app_salvar_funcionario', {p_token: await tok(), p_id:id, p_nome:e.nome, p_papel:e.papel, p_ativo:!e.ativo}); await carregarEquipe(); refreshEquipe(); }
+  try { await rpc('app_salvar_funcionario', {p_token: await tok(), p_id:id, p_nome:e.nome, p_papel:e.papel, p_ativo:!e.ativo, p_local:e.local_id || null}); await carregarEquipe(); refreshEquipe(); }
   catch (err) { S.msgEquipe = err.rede ? 'Sem internet.' : traduz(err.erro); render(); }
 }
 async function addEmp(){
   const n = document.getElementById('novoNome').value.trim(), papel = document.getElementById('novoPapel').value;
   if (!n) return;
-  try { await rpc('app_salvar_funcionario', {p_token: await tok(), p_id:null, p_nome:n, p_papel:papel, p_ativo:true}); await carregarEquipe(); refreshEquipe(); toast('Pessoa adicionada. Agora crie o PIN.'); }
+  try { await rpc('app_salvar_funcionario', {p_token: await tok(), p_id:null, p_nome:n, p_papel:papel, p_ativo:true, p_local:(papel === 'admin' ? null : ((document.getElementById('novoLocal') || {}).value || null))}); await carregarEquipe(); refreshEquipe(); toast('Pessoa adicionada. Agora crie o PIN.'); }
   catch (err) { S.msgEquipe = err.rede ? 'Sem internet.' : traduz(err.erro); render(); }
 }
 load();
