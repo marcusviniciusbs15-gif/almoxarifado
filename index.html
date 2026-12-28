@@ -29,6 +29,11 @@ h1,h2,h3{margin:0;text-wrap:balance}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
 .wrap{max-width:960px;margin:0 auto}
+.cardw{position:relative}
+.bulabadge{position:absolute;top:8px;right:8px;padding:6px 12px;min-height:34px;border-radius:10px;border:2px solid #fff;background:#0b6b4f;color:#fff;font-weight:700;font-size:.85rem;box-shadow:0 1px 4px rgba(0,0,0,.45)}
+.bulabadge.vazia{background:#6b6b6b}
+.viachk{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:600}
+.viachk input{width:24px;height:24px}
 div.localbar{display:flex;align-items:center;gap:10px;margin:0 0 10px;padding:10px 12px;border:2px solid var(--accent);border-radius:12px;background:var(--surface)}
 div.localbar label{font-weight:700}
 div.localbar select{flex:1;min-width:0;font-size:1rem;padding:10px;border-radius:10px}
@@ -56,6 +61,7 @@ nav.tabs{display:flex;gap:6px;overflow-x:auto;border-bottom:1px solid var(--line
 .stat.warn b{color:var(--warn)}
 label{display:block;font-weight:600;margin:0 0 6px}
 .field{margin-bottom:16px;min-width:0}
+textarea{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font:inherit;resize:vertical}
 input[type=text],input[type=number],input[type=search],select{width:100%;min-height:52px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg)}
 .row{display:grid;gap:16px;grid-template-columns:1fr 1fr}
 @media (max-width:560px){.row{grid-template-columns:1fr}}
@@ -116,6 +122,8 @@ const fmtDate = t => new Date(t).toLocaleString('pt-BR', {day:'2-digit',month:'2
 const fmtQ = n => Number(n || 0).toLocaleString('pt-BR', {maximumFractionDigits:3});
 const CATS = ['Veterinário','EPI','Combustível e óleo','Máquinas e peças','Cerca elétrica','Ração e nutrição','Outros'];
 const UNITS = ['unidade','caixa','frasco','litro','kg','saco','metro','rolo','par'];
+const VIAS = [['subcutanea','Subcutânea'], ['intramuscular','Intramuscular'], ['intravenosa','Intravenosa']];
+const nomeVia = v => (VIAS.find(x => x[0] === v) || [v, v])[1];
 const LOCAIS_PADRAO = ['Vale do Arraia', 'Umuarama'];
 const ROLE = {admin:'Administrador', resp:'Responsável pelo almoxarifado', func:'Funcionário'};
 const ERROS = {sessao_invalida:'Entre de novo, com internet.', sem_permissao:'Você não tem permissão para isso.', foto_obrigatoria:'A foto é obrigatória.',
@@ -187,7 +195,7 @@ async function pinLocal(pin, salt){
 /* ---------- estado ---------- */
 const S = { user:null, tab:'produtos', emps:[], prods:[], fila:[], hist:[], equipe:[], online:navigator.onLine, syncing:false,
   loginFor:null, pin:'', loginErr:'', q:'', cat:'', draft:null, mov:null, movQ:'', detail:null, toast:'', pinFor:null,
-  persistent:true, falhasLocais:{}, msgEquipe:'', local:null, locais:[], loginLocal:null,
+  persistent:true, falhasLocais:{}, msgEquipe:'', local:null, locais:[], loginLocal:null, delAsk:false, delErr:'', bula:null, listaTxt:'',
   conf:{pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, fotoExtra:false, zoom:null, msg:'', enviada:null, carregando:false} };
 const canRegister = () => S.user && (S.user.papel === 'admin' || S.user.papel === 'resp');
 const isAdmin = () => S.user && S.user.papel === 'admin';
@@ -200,7 +208,7 @@ function listaProdutos(){
   const ids = new Set(base.map(p => p.id));
   for (const it of pend.filter(i => i.tipo === 'produto' && !ids.has(i.id))){
     base.push({id:it.id, codigo:null, nome:it.payload.nome, categoria:it.payload.categoria, principio:it.payload.principio || '',
-      unidade:it.payload.unidade, minimo:adm ? Number(it.payload.minimo) || 0 : undefined, estoque:adm ? Number(it.payload.quantidade) || 0 : undefined, miniatura:it.thumb, pendente:true});
+      bula_dosagem:it.payload.bula_dosagem || null, bula_vias:it.payload.bula_vias || [], unidade:it.payload.unidade, minimo:adm ? Number(it.payload.minimo) || 0 : undefined, estoque:adm ? Number(it.payload.quantidade) || 0 : undefined, miniatura:it.thumb, pendente:true});
   }
   if (adm) for (const it of pend.filter(i => i.tipo === 'mov')){
     const p = base.find(x => x.id === it.payload.produto_id);
@@ -390,7 +398,9 @@ function productCard(p, act='detail'){
   if (low(p)) chips.push(`<span class="chip warn">${isAdmin() ? 'Estoque baixo' : 'Acabando'}</span>`);
   if (p.pendente) chips.push('<span class="chip bad">Aguardando envio</span>');
   const img = p.miniatura ? `<img src="${esc(p.miniatura)}" alt="Foto de ${esc(p.nome)}">` : `<div class="noimg" aria-hidden="true">${esc((p.nome||'?').slice(0,1).toUpperCase())}</div>`;
-  return `<button class="card-btn" data-act="${act}" data-id="${esc(p.id)}">${img}<div class="info"><div class="nm">${esc(p.nome)}</div>${isAdmin() ? `<div>${fmtQ(p.estoque)} ${esc(p.unidade)}</div>` : `<div class="hint">${esc(p.unidade)}</div>`}${chips.join('')}</div></button>`;
+  const vet = p.categoria === 'Veterinário' && !p.pendente;
+  const selo = vet ? `<button type="button" class="bulabadge ${p.bula_dosagem || (p.bula_vias||[]).length ? '' : 'vazia'}" data-act="bula" data-id="${esc(p.id)}" aria-label="Bula de ${esc(p.nome)}">Bula</button>` : '';
+  return `<div class="cardw"><button class="card-btn" data-act="${act}" data-id="${esc(p.id)}" style="width:100%">${img}<div class="info"><div class="nm">${esc(p.nome)}</div>${isAdmin() ? `<div>${fmtQ(p.estoque)} ${esc(p.unidade)}</div>` : `<div class="hint">${esc(p.unidade)}</div>`}${chips.join('')}</div></button>${selo}</div>`;
 }
 function filtered(){
   const q = S.q.trim().toLowerCase();
@@ -403,6 +413,7 @@ function produtosView(){
   const list = filtered();
   return `<div class="toolbar"><input type="search" id="q" placeholder="Buscar por nome, princípio ativo ou código" value="${esc(S.q)}" aria-label="Buscar">
     <select id="cat" aria-label="Categoria"><option value="">Todas as categorias</option>${CATS.map(c=>`<option ${S.cat===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+    ${isAdmin() ? `<div style="margin-bottom:12px"><button class="btn" data-act="listaVet" style="width:100%">Copiar lista dos veterinários</button>${S.listaTxt ? `<div class="panel" style="margin-top:10px"><label for="listaTxt"><b>Lista pronta.</b> Se não copiou sozinha, toque no texto, selecione tudo e copie.</label><textarea id="listaTxt" rows="8" readonly>${esc(S.listaTxt)}</textarea><button class="btn" data-act="listaFechar" style="margin-top:8px">Fechar</button></div>` : ''}</div>` : ''}
     ${list.length ? `<div class="grid">${list.map(p=>productCard(p)).join('')}</div>` : '<div class="panel empty">Nada encontrado com esse filtro.</div>'}`;
 }
 function resumoView(){
@@ -430,7 +441,7 @@ function enviosView(){
     <button class="btn primary" data-act="enviarAgora" style="margin-top:12px;width:100%" ${S.syncing||!S.online?'disabled':''}>Enviar agora</button></div>`;
 }
 function novoView(){
-  const d = S.draft || (S.draft = {foto:null, thumb:null, nome:'', categoria:'Veterinário', principio:'', unidade:'unidade', minimo:'', quantidade:''});
+  const d = S.draft || (S.draft = {foto:null, thumb:null, nome:'', categoria:'Veterinário', principio:'', unidade:'unidade', minimo:'', quantidade:'', bula_dosagem:'', bula_vias:[]});
   const vet = d.categoria === 'Veterinário';
   return `<div class="panel"><h2 style="margin-bottom:16px">Cadastrar produto</h2>
     <div class="field"><label>Foto do produto (obrigatória)</label><div class="photo-pick">
@@ -440,7 +451,11 @@ function novoView(){
     <div class="field"><label for="f-nome">Nome do produto</label><input type="text" id="f-nome" data-f="nome" value="${esc(d.nome)}" autocomplete="off"></div>
     <div class="row"><div class="field"><label for="f-cat">Categoria</label><select id="f-cat" data-f="categoria">${CATS.map(c=>`<option ${d.categoria===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
     <div class="field"><label for="f-un">Unidade</label><select id="f-un" data-f="unidade">${UNITS.map(c=>`<option ${d.unidade===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div></div>
-    ${vet?`<div class="field"><label for="f-pa">Princípio ativo</label><input type="text" id="f-pa" data-f="principio" value="${esc(d.principio)}" autocomplete="off" placeholder="Ex.: dexametasona"><div class="hint">Assim o sistema junta Cortivet, Dexacort e Cortflan no mesmo estoque de dexametasona.</div></div>`:''}
+    ${vet?`<div class="field"><label for="f-pa">Princípio ativo</label><input type="text" id="f-pa" data-f="principio" value="${esc(d.principio)}" autocomplete="off" placeholder="Ex.: dexametasona"><div class="hint">Assim o sistema junta Cortivet, Dexacort e Cortflan no mesmo estoque de dexametasona.</div></div>
+    <div class="panel" style="margin-bottom:12px"><b>Bula (opcional)</b>
+      <div class="field" style="margin-top:8px"><label for="f-bd">Dosagem</label><textarea id="f-bd" data-f="bula_dosagem" rows="3" maxlength="600" placeholder="Ex.: 1 ml para cada 50 kg de peso">${esc(d.bula_dosagem || '')}</textarea></div>
+      <div class="field"><label>Modo de aplicação</label>${VIAS.map(([v,l]) => `<label class="viachk"><input type="checkbox" data-via="${v}" data-scope="draft" ${(d.bula_vias||[]).includes(v) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
+      <div class="hint">Se for outra via, escreva na dosagem.</div></div>`:''}
     <div class="row"><div class="field"><label for="f-q">Quantidade agora</label><input type="number" step="any" inputmode="decimal" min="0" id="f-q" data-f="quantidade" value="${esc(d.quantidade)}"></div>
     <div class="field"><label for="f-m">Estoque mínimo (para avisar)</label><input type="number" step="any" inputmode="decimal" min="0" id="f-m" data-f="minimo" value="${esc(d.minimo)}"></div></div>
     <div class="err" id="errNovo" role="alert"></div>
@@ -494,7 +509,35 @@ function detailView(){
     ${adm ? `<p><b style="font-size:1.6rem">${fmtQ(p.estoque)}</b> ${esc(p.unidade)} ${p.minimo?`<span class="hint">(mínimo ${fmtQ(p.minimo)})</span>`:''} ${low(p)?'<span class="chip warn">Estoque baixo</span>':''}</p>` : `<p>${esc(p.unidade)} ${low(p)?'<span class="chip warn">Acabando</span>':''}</p>`}
     ${p.principio?`<p><b>Princípio ativo:</b> ${esc(p.principio)}</p>`:''}
     ${adm && same.length?`<div class="panel" style="margin-top:8px"><b>Mesmo princípio ativo</b><div class="list">${same.map(x=>`<div class="item"><div class="grow">${esc(x.nome)}</div><span>${fmtQ(x.estoque)} ${esc(x.unidade)}</span></div>`).join('')}</div><p class="hint">Total de ${esc(p.principio)}: ${fmtQ(total)}</p></div>`:''}
-    <button class="btn" data-act="closeDetail" style="width:100%;margin-top:16px">Fechar</button></div></div>`;
+    ${adm ? (S.delAsk
+      ? `<div class="panel" style="margin-top:16px;border:2px solid #b3261e"><b>Excluir "${esc(p.nome)}"?</b>
+          <p class="hint">Ele sai do estoque, das listas e dos sorteios da conferência. O histórico de entradas e retiradas fica guardado.</p>
+          ${S.delErr ? `<div class="err" role="alert">${esc(S.delErr)}</div>` : ''}
+          <div style="display:grid;gap:10px;margin-top:10px"><button class="btn" data-act="delOk" data-id="${esc(p.id)}" style="background:#b3261e;color:#fff;border-color:#b3261e">Sim, excluir</button><button class="btn" data-act="delNao">Não, manter</button></div></div>`
+      : `<button class="btn" data-act="delAsk" style="width:100%;margin-top:16px;color:#b3261e;border-color:#b3261e">Excluir produto</button>`) : ''}
+    <button class="btn" data-act="closeDetail" style="width:100%;margin-top:12px">Fechar</button></div></div>`;
+}
+function bulaView(){
+  const b = S.bula; if (!b) return '';
+  const p = listaProdutos().find(x => x.id === b.pid); if (!p) return '';
+  const pode = isAdmin() || S.user.papel === 'resp';
+  const vias = (p.bula_vias || []);
+  if (b.edit) return `<div class="overlay" data-act="bulaFechar"><div class="sheet" role="dialog" aria-modal="true" aria-label="Editar bula de ${esc(p.nome)}" data-stop="1">
+    <h2>Bula de ${esc(p.nome)}</h2>
+    <div class="field"><label for="bula-d">Dosagem</label><textarea id="bula-d" rows="4" maxlength="600" placeholder="Ex.: 1 ml para cada 50 kg de peso">${esc(b.dosagem)}</textarea></div>
+    <div class="field"><label>Modo de aplicação</label>${VIAS.map(([v,l]) => `<label class="viachk"><input type="checkbox" data-via="${v}" data-scope="bula" ${b.vias.includes(v) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
+    <div class="hint">Se for outra via, escreva na dosagem.</div>
+    ${b.msg ? `<div class="err" role="alert">${esc(b.msg)}</div>` : ''}
+    <div style="display:grid;gap:10px;margin-top:12px"><button class="btn primary" data-act="bulaSalvar">Salvar bula</button><button class="btn" data-act="bulaFechar">Cancelar</button></div></div></div>`;
+  return `<div class="overlay" data-act="bulaFechar"><div class="sheet" role="dialog" aria-modal="true" aria-label="Bula de ${esc(p.nome)}" data-stop="1">
+    ${p.miniatura ? `<img class="big" src="${esc(p.miniatura)}" alt="Foto de ${esc(p.nome)}">` : ''}<h2>Bula · ${esc(p.nome)}</h2>
+    ${p.bula_dosagem || vias.length ? `
+      <p style="margin-top:12px"><b>Dosagem</b><br><span style="font-size:1.15rem">${p.bula_dosagem ? esc(p.bula_dosagem) : '<span class="hint">não informada</span>'}</span></p>
+      <p><b>Modo de aplicação</b><br>${vias.length ? vias.map(v => `<span class="chip" style="font-size:1rem">${esc(nomeVia(v))}</span>`).join(' ') : '<span class="hint">não informado</span>'}</p>`
+      : `<p class="hint" style="margin-top:12px">A bula deste produto ainda não foi preenchida.${pode ? '' : ' Peça ao responsável.'}</p>`}
+    ${b.msg ? `<div class="err" role="alert">${esc(b.msg)}</div>` : ''}
+    ${pode ? `<button class="btn" data-act="bulaEditar" style="width:100%;margin-top:14px">${p.bula_dosagem || vias.length ? 'Editar bula' : 'Preencher bula'}</button>` : ''}
+    <button class="btn" data-act="bulaFechar" style="width:100%;margin-top:10px">Fechar</button></div></div>`;
 }
 function render(){
   const focus = document.activeElement && document.activeElement.id;
@@ -502,7 +545,7 @@ function render(){
   if (!S.user) html = loginView();
   else {
     const v = {resumo:resumoView, produtos:produtosView, acabando:acabandoView, mov:movView, novo:novoView, envios:enviosView, conf:confView, equipe:equipeView, historico:historicoView}[S.tab] || produtosView;
-    html = shell(v()) + detailView();
+    html = shell(v()) + detailView() + bulaView();
   }
   if (S.pinFor){ const e = S.equipe.find(x=>x.id===S.pinFor); if (e) html += `<div class="overlay" data-act="closePin"><div class="sheet" role="dialog" aria-modal="true" aria-label="PIN de ${esc(e.nome)}" data-stop="1">
     <h2>PIN de ${esc(e.nome)}</h2><p class="hint">De 4 a 6 números. Passe o PIN para a pessoa e peça para não compartilhar.</p>
@@ -569,7 +612,7 @@ function camera(alvo, thumbMax){
 /* ---------- ações ---------- */
 $app.addEventListener('click', async ev => {
   const t = ev.target.closest('[data-act]'); if (!t) return;
-  if ((t.dataset.act === 'closeDetail' || t.dataset.act === 'closePin') && ev.target.closest('[data-stop]') && !ev.target.closest('button[data-act]')) return;
+  if ((t.dataset.act === 'closeDetail' || t.dataset.act === 'bulaFechar' || t.dataset.act === 'closePin') && ev.target.closest('[data-stop]') && !ev.target.closest('button[data-act]')) return;
   const a = t.dataset.act;
   if (a === 'tentar'){ await refreshEquipe(); render(); }
   else if (a === 'pickLocal'){ S.loginLocal = t.dataset.nome; render(); }
@@ -586,8 +629,37 @@ $app.addEventListener('click', async ev => {
   else if (a === 'tab'){ S.tab = t.dataset.k; render();
     if (S.tab === 'conf') await carregarConf();
     if (S.tab === 'equipe') await carregarEquipe(); if (S.tab === 'historico' || S.tab === 'resumo') await carregarHist(); }
-  else if (a === 'detail'){ S.detail = t.dataset.id; render(); }
-  else if (a === 'closeDetail'){ S.detail = null; render(); }
+  else if (a === 'detail'){ S.detail = t.dataset.id; S.delAsk = false; S.delErr = ''; render(); }
+  else if (a === 'bula'){ S.bula = {pid:t.dataset.id, edit:false, dosagem:'', vias:[], msg:''}; render(); }
+  else if (a === 'listaVet'){
+    S.listaTxt = listaProdutos().filter(p => p.categoria === 'Veterinário' && !p.pendente).sort((x,y) => x.nome.localeCompare(y.nome,'pt'))
+      .map(p => `- ${p.nome} | princípio ativo: ${p.principio || '?'} | unidade: ${p.unidade}${p.bula_dosagem ? ' | bula já preenchida' : ''}`).join('\n') || 'Nenhum produto veterinário cadastrado.';
+    try { await navigator.clipboard.writeText(S.listaTxt); toast('Lista copiada.'); } catch (e) {}
+    render();
+  }
+  else if (a === 'listaFechar'){ S.listaTxt = ''; render(); }
+  else if (a === 'bulaFechar'){ S.bula = null; render(); }
+  else if (a === 'bulaEditar'){ const p = listaProdutos().find(x => x.id === S.bula.pid); S.bula.edit = true; S.bula.dosagem = (p && p.bula_dosagem) || ''; S.bula.vias = [...((p && p.bula_vias) || [])]; S.bula.msg = ''; render(); }
+  else if (a === 'bulaSalvar'){
+    const b = S.bula; if (!navigator.onLine){ b.msg = 'Precisa de internet para salvar a bula.'; render(); return; }
+    b.dosagem = (document.getElementById('bula-d') || {value:b.dosagem}).value;
+    try {
+      await rpc('app_salvar_bula', {p_token: await tok(), p_id:b.pid, p_dosagem:b.dosagem.trim(), p_vias:b.vias});
+      const pr = S.prods.find(x => x.id === b.pid); if (pr){ pr.bula_dosagem = b.dosagem.trim() || null; pr.bula_vias = [...b.vias]; await kvSet(prodKey(S.user.id, S.local && S.local.id), S.prods); }
+      S.bula = {pid:b.pid, edit:false, dosagem:'', vias:[], msg:''}; toast('Bula salva.'); render();
+    } catch (e) { b.msg = e.rede ? 'Sem internet. Tente de novo.' : traduz(e.erro); render(); }
+  }
+  else if (a === 'closeDetail'){ S.detail = null; S.delAsk = false; S.delErr = ''; render(); }
+  else if (a === 'delAsk'){ S.delAsk = true; S.delErr = ''; render(); }
+  else if (a === 'delNao'){ S.delAsk = false; S.delErr = ''; render(); }
+  else if (a === 'delOk'){
+    if (!navigator.onLine){ S.delErr = 'Precisa de internet para excluir.'; render(); return; }
+    try {
+      await rpc('app_excluir_produto', {p_token: await tok(), p_id:t.dataset.id});
+      S.prods = S.prods.filter(x => x.id !== t.dataset.id); await kvSet(prodKey(S.user.id, S.local && S.local.id), S.prods);
+      S.detail = null; S.delAsk = false; S.delErr = ''; toast('Produto excluído.'); render(); refreshProdutos();
+    } catch (e) { S.delErr = e.rede ? 'Sem internet. Tente de novo.' : traduz(e.erro); render(); }
+  }
   else if (a === 'foto'){ const r = await camera(S.draft, 280); if (r === 'fallback') document.getElementById('foto').click(); else if (r) render(); }
   else if (a === 'salvarProduto') await saveProduct();
   else if (a === 'movPick'){ S.mov = {pid:t.dataset.id, tipo:'retirada', qtd:'', foto:null, thumb:null, obs:''}; render(); }
@@ -655,7 +727,11 @@ $app.addEventListener('input', ev => {
 });
 $app.addEventListener('change', async ev => {
   const t = ev.target;
-  if (t.id === 'trocaLocal'){ await trocarLocal(t.value); }
+  if (t.dataset.via){
+    const lista = t.dataset.scope === 'bula' ? (S.bula && S.bula.vias) : (S.draft && (S.draft.bula_vias || (S.draft.bula_vias = [])));
+    if (lista){ const i = lista.indexOf(t.dataset.via); if (t.checked && i < 0) lista.push(t.dataset.via); if (!t.checked && i >= 0) lista.splice(i, 1); }
+  }
+  else if (t.id === 'trocaLocal'){ await trocarLocal(t.value); }
   else if (t.dataset.empLocal){ const e = S.equipe.find(x => x.id === t.dataset.empLocal);
     try { await rpc('app_salvar_funcionario', {p_token: await tok(), p_id:e.id, p_nome:e.nome, p_papel:e.papel, p_ativo:e.ativo, p_local:t.value}); await carregarEquipe(); refreshEquipe(); toast('Almoxarifado de ' + e.nome.split(' ')[0] + ' mudou. Ele precisa entrar de novo.'); }
     catch (err) { S.msgEquipe = err.rede ? 'Sem internet.' : traduz(err.erro); render(); } }
@@ -682,6 +758,7 @@ async function saveProduct(){
   if (!(q >= 0) || !(m >= 0)){ err.textContent = 'Quantidade e mínimo não podem ser negativos.'; return; }
   const id = uid();
   const payload = {id, nome, categoria:d.categoria, principio: d.categoria==='Veterinário' ? d.principio.trim() : '', unidade:d.unidade,
+    bula_dosagem: d.categoria==='Veterinário' ? (d.bula_dosagem || '').trim() : '', bula_vias: d.categoria==='Veterinário' ? (d.bula_vias || []) : [],
     quantidade:q, minimo:m, foto_caminho:`cadastro/${id}.jpg`, miniatura:d.thumb, local_id:(S.local && S.local.id) || null};
   await enfileirar({id, tipo:'produto', by:{id:S.user.id, nome:S.user.nome}, payload, foto:d.foto, thumb:d.thumb, criadoEm:Date.now(), estado:'pendente',
     resumo:`cadastrou ${nome} com ${fmtQ(q)} ${d.unidade}`});
