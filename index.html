@@ -452,10 +452,10 @@ function novoView(){
     <div class="row"><div class="field"><label for="f-cat">Categoria</label><select id="f-cat" data-f="categoria">${CATS.map(c=>`<option ${d.categoria===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
     <div class="field"><label for="f-un">Unidade</label><select id="f-un" data-f="unidade">${UNITS.map(c=>`<option ${d.unidade===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div></div>
     ${vet?`<div class="field"><label for="f-pa">Princípio ativo</label><input type="text" id="f-pa" data-f="principio" value="${esc(d.principio)}" autocomplete="off" placeholder="Ex.: dexametasona"><div class="hint">Assim o sistema junta Cortivet, Dexacort e Cortflan no mesmo estoque de dexametasona.</div></div>
-    <div class="panel" style="margin-bottom:12px"><b>Bula (opcional)</b>
+    ${isAdmin()?`<div class="panel" style="margin-bottom:12px"><b>Bula (opcional)</b>
       <div class="field" style="margin-top:8px"><label for="f-bd">Dosagem</label><textarea id="f-bd" data-f="bula_dosagem" rows="3" maxlength="600" placeholder="Ex.: 1 ml para cada 50 kg de peso">${esc(d.bula_dosagem || '')}</textarea></div>
       <div class="field"><label>Modo de aplicação</label>${VIAS.map(([v,l]) => `<label class="viachk"><input type="checkbox" data-via="${v}" data-scope="draft" ${(d.bula_vias||[]).includes(v) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
-      <div class="hint">Se for outra via, escreva na dosagem.</div></div>`:''}
+      <div class="hint">Se for outra via, escreva na dosagem.</div></div>`:''}`:''}
     <div class="row"><div class="field"><label for="f-q">Quantidade agora</label><input type="number" step="any" inputmode="decimal" min="0" id="f-q" data-f="quantidade" value="${esc(d.quantidade)}"></div>
     <div class="field"><label for="f-m">Estoque mínimo (para avisar)</label><input type="number" step="any" inputmode="decimal" min="0" id="f-m" data-f="minimo" value="${esc(d.minimo)}"></div></div>
     <div class="err" id="errNovo" role="alert"></div>
@@ -520,7 +520,7 @@ function detailView(){
 function bulaView(){
   const b = S.bula; if (!b) return '';
   const p = listaProdutos().find(x => x.id === b.pid); if (!p) return '';
-  const pode = isAdmin() || S.user.papel === 'resp';
+  const pode = isAdmin();
   const vias = (p.bula_vias || []);
   if (b.edit) return `<div class="overlay" data-act="bulaFechar"><div class="sheet" role="dialog" aria-modal="true" aria-label="Editar bula de ${esc(p.nome)}" data-stop="1">
     <h2>Bula de ${esc(p.nome)}</h2>
@@ -758,7 +758,7 @@ async function saveProduct(){
   if (!(q >= 0) || !(m >= 0)){ err.textContent = 'Quantidade e mínimo não podem ser negativos.'; return; }
   const id = uid();
   const payload = {id, nome, categoria:d.categoria, principio: d.categoria==='Veterinário' ? d.principio.trim() : '', unidade:d.unidade,
-    bula_dosagem: d.categoria==='Veterinário' ? (d.bula_dosagem || '').trim() : '', bula_vias: d.categoria==='Veterinário' ? (d.bula_vias || []) : [],
+    bula_dosagem: isAdmin() && d.categoria==='Veterinário' ? (d.bula_dosagem || '').trim() : '', bula_vias: isAdmin() && d.categoria==='Veterinário' ? (d.bula_vias || []) : [],
     quantidade:q, minimo:m, foto_caminho:`cadastro/${id}.jpg`, miniatura:d.thumb, local_id:(S.local && S.local.id) || null};
   await enfileirar({id, tipo:'produto', by:{id:S.user.id, nome:S.user.nome}, payload, foto:d.foto, thumb:d.thumb, criadoEm:Date.now(), estado:'pendente',
     resumo:`cadastrou ${nome} com ${fmtQ(q)} ${d.unidade}`});
