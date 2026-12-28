@@ -757,7 +757,7 @@ $app.addEventListener('change', async ev => {
   else if (t.id === 'fotoSem' && t.files[0] && S.sem.f){ const ok = await lerFoto(t.files[0], S.sem.f, '', 200); t.value = ''; if (ok){ S.sem.f.caminho = null; render(); } }
   else if (S.sem && t.tagName === 'SELECT' && (t.dataset.sf || t.dataset.tf || t.dataset.bf || t.dataset.nf)){
     semCampo(t); const f = S.sem.f;
-    if (f && t.dataset.sf === 'touro') f.loc = '';
+    if (f && t.dataset.sf === 'touro'){ f.loc = ''; f.partida = ''; }
     if (f && t.dataset.sf === 'bot') f.cx = '1';
     if (f && t.dataset.sf === 'dbot') f.dcx = '1';
     render(); }
@@ -979,7 +979,9 @@ const semVisivel = () => S.user && (isAdmin() || (S.local && S.local.nome === 'U
 const SEM_TIPOS = {entrada:'Entrada', retirada:'Retirada', mudanca:'Mudança de caneca', perda:'Perda', contagem:'Contagem real'};
 const SEM_DIA = 86400;
 const semPorId = (lista, id) => (lista || []).find(x => x.id === id);
-const semSaldo = (tid, bid, cx) => { const e = (S.sem.dados.estoque || []).find(x => x.touro_id === tid && x.botijao_id === bid && x.caneca === Number(cx)); return e ? e.doses : 0; };
+const semPt = v => String(v || '').trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 40);
+const semPtTxt = p => p ? 'partida ' + p : 'sem partida informada';
+const semSaldo = (tid, bid, cx, pt) => { const e = (S.sem.dados.estoque || []).find(x => x.touro_id === tid && x.botijao_id === bid && x.caneca === Number(cx) && (x.partida || '') === semPt(pt)); return e ? e.doses : 0; };
 const semTotal = tid => (S.sem.dados.estoque || []).filter(x => x.touro_id === tid).reduce((s, x) => s + x.doses, 0);
 const semSemMedir = b => b.segundos == null || b.segundos > 7 * SEM_DIA;
 const semBaixo = b => b.nivel != null && b.nivel_minimo != null && b.nivel < b.nivel_minimo;
@@ -1028,7 +1030,7 @@ function semTourosView(){
       ${f ? `<span class="chip bad">Faltam ${lim - tot} doses</span>` : lim > 0 ? '<span class="chip">Dentro do limite</span>' : '<span class="chip warn">Sem limite definido</span>'}
       <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" data-act="semAbreTouro" data-id="${esc(t.id)}">${aberto ? 'Esconder onde está' : 'Onde está'}</button>
       ${d.pode_escrever ? `<button class="btn small" data-act="semEditTouro" data-id="${esc(t.id)}">Editar</button>` : ''}</div>
-      ${aberto ? `<ul class="semlista">${locais.length ? locais.map(e => `<li>${esc((semPorId(d.botijoes, e.botijao_id)||{}).nome || '?')} · caneca ${e.caneca}: <b>${e.doses}</b></li>`).join('') : '<li>Sem doses guardadas.</li>'}</ul>` : ''}</div>`;
+      ${aberto ? `<ul class="semlista">${locais.length ? locais.map(e => `<li>${esc((semPorId(d.botijoes, e.botijao_id)||{}).nome || '?')} · caneca ${e.caneca}${e.partida ? ' · partida ' + esc(e.partida) : ''}: <b>${e.doses}</b></li>`).join('') : '<li>Sem doses guardadas.</li>'}</ul>` : ''}</div>`;
   }).join('');
   return `<div class="panel" style="margin-bottom:12px"><strong>${geral}</strong> doses no total${falta ? ` · <span class="chip bad">${falta} touro(s) abaixo do limite</span>` : ''}
     ${d.pode_escrever ? '<div style="margin-top:10px"><button class="btn small" data-act="semNovoTouro">+ Novo touro</button></div>' : ''}</div>
@@ -1040,7 +1042,7 @@ function semBotijoesView(){
     const linhas = Array.from({length:b.canecas}, (_, i) => {
       const itens = (d.estoque || []).filter(e => e.botijao_id === b.id && e.caneca === i + 1);
       const tot = itens.reduce((n, e) => n + e.doses, 0);
-      return `<li><b>Caneca ${i+1}</b>${tot ? ` · ${tot} doses` : ' · vazia'}${itens.map(e => `<div class="hint">${esc((semPorId(d.touros, e.touro_id)||{}).nome || '?')}: ${e.doses}</div>`).join('')}</li>`;
+      return `<li><b>Caneca ${i+1}</b>${tot ? ` · ${tot} doses` : ' · vazia'}${itens.map(e => `<div class="hint">${esc((semPorId(d.touros, e.touro_id)||{}).nome || '?')}${e.partida ? ' · partida ' + esc(e.partida) : ''}: ${e.doses}</div>`).join('')}</li>`;
     }).join('');
     const tot = (d.estoque || []).filter(e => e.botijao_id === b.id).reduce((n, e) => n + e.doses, 0);
     return `<div class="panel" style="margin-bottom:12px"><div class="semlinha"><strong>${esc(b.nome)}</strong><span>${tot} doses</span></div><div class="hint">${esc(b.porte || '')} ${b.tipo === 'transporte' ? '· transporte' : ''} · ${b.canecas} canecas</div><ul class="semlista">${linhas}</ul></div>`;
@@ -1068,8 +1070,9 @@ function semHistView(){
   if (!l.length) return '<div class="panel"><p class="hint">Nenhum movimento ainda.</p></div>';
   return `<ul class="semlista semhist">${l.map(m => {
     const de = `${esc(m.botijao)} cx ${m.caneca}`;
+    const pt = m.partida ? ' (partida ' + esc(m.partida) + ')' : '';
     const txt = m.tipo === 'mudanca' ? `${m.doses} doses de ${de} para ${esc(m.destino)} cx ${m.destino_caneca}` : m.tipo === 'contagem' ? `contou ${m.depois} em ${de} (sistema tinha ${m.antes})` : `${m.doses} doses ${m.tipo === 'entrada' ? 'em' : 'de'} ${de}`;
-    return `<li><b>${esc(SEM_TIPOS[m.tipo])}</b> · ${esc(m.touro)}<div>${txt}</div>
+    return `<li><b>${esc(SEM_TIPOS[m.tipo])}</b> · ${esc(m.touro)}${pt}<div>${txt}</div>
       <div class="hint">${esc(fmtDate(m.quando))} · ${esc(m.quem || '')}${m.entregue_para ? ' · para ' + esc(m.entregue_para) : ''}${m.retiro ? ' · ' + esc(m.retiro) : ''}${m.obs ? ' · ' + esc(m.obs) : ''}${m.tem_foto ? ' · com foto' : ''}</div></li>`;
   }).join('')}</ul>`;
 }
@@ -1096,13 +1099,16 @@ function semSheets(){
   const fim = (t, corpo) => `<div class="overlay" data-act="semFechar"><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(t)}" data-stop="1"><h2>${esc(t)}</h2>${corpo}</div></div>`;
   if (s.f){
     const f = s.f, d = s.dados, t = f.tipo, porLocal = ['retirada','mudanca','perda'].includes(t);
-    const locs = f.touro ? (d.estoque || []).filter(e => e.touro_id === f.touro).map(e => ({v: e.botijao_id + '|' + e.caneca, n: `${(semPorId(d.botijoes, e.botijao_id)||{}).nome} · caneca ${e.caneca} (${e.doses} doses)`})) : [];
+    const locs = f.touro ? (d.estoque || []).filter(e => e.touro_id === f.touro).map(e => ({v: e.botijao_id + '|' + e.caneca + '|' + (e.partida || ''), n: `${(semPorId(d.botijoes, e.botijao_id)||{}).nome} · caneca ${e.caneca} · ${semPtTxt(e.partida)} (${e.doses} doses)`})) : [];
     let onde = '';
     if (porLocal) onde = `<div class="field"><label for="sf-loc">De onde sai</label><select id="sf-loc" data-sf="loc" ${f.touro ? '' : 'disabled'}><option value="">${f.touro ? (locs.length ? 'Escolha…' : 'Esse touro não tem doses guardadas') : 'Escolha o touro primeiro'}</option>${locs.map(o => `<option value="${esc(o.v)}" ${f.loc === o.v ? 'selected' : ''}>${esc(o.n)}</option>`).join('')}</select></div>`;
-    else { const b = semPorId(d.botijoes, f.bot), saldo = f.touro && f.bot ? semSaldo(f.touro, f.bot, f.cx) : 0;
+    else { const b = semPorId(d.botijoes, f.bot), saldo = f.touro && f.bot ? semSaldo(f.touro, f.bot, f.cx, f.partida) : 0;
       onde = `<div class="row"><div class="field"><label for="sf-bot">Botijão</label><select id="sf-bot" data-sf="bot"><option value="">Escolha…</option>${optBot(f.bot, ['semen','transporte'])}</select></div>
       <div class="field"><label for="sf-cx">Caneca</label><select id="sf-cx" data-sf="cx" ${b ? '' : 'disabled'}>${b ? optCx(b.canecas, f.cx) : '<option value="">—</option>'}</select></div></div>
-      ${f.touro && f.bot ? `<p class="hint" style="margin-top:-8px;margin-bottom:12px">Hoje tem ${saldo} doses desse touro aí.</p>` : ''}`; }
+      ${f.touro ? `<div class="field"><label for="sf-part">Partida (opcional)</label><input id="sf-part" data-sf="partida" value="${esc(f.partida)}" maxlength="40" autocomplete="off" list="sf-parts" placeholder="Ex.: 15/12/26-1">
+      <datalist id="sf-parts">${[...new Set((d.estoque || []).filter(e => e.touro_id === f.touro && e.partida).map(e => e.partida))].map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+      <p class="hint">Se não souber, deixe em branco. Não precisa mexer nas doses só para ler a partida.</p></div>` : ''}
+      ${f.touro && f.bot ? `<p class="hint" style="margin-top:-8px;margin-bottom:12px">Hoje tem ${saldo} doses desse touro aí (${esc(semPtTxt(semPt(f.partida)))}).</p>` : ''}`; }
     let dest = '';
     if (t === 'mudanca'){ const db = semPorId(d.botijoes, f.dbot);
       dest = `<div class="row"><div class="field"><label for="sf-dbot">Vai para o botijão</label><select id="sf-dbot" data-sf="dbot"><option value="">Escolha…</option>${optBot(f.dbot, ['semen','transporte'])}</select></div>
@@ -1157,7 +1163,7 @@ async function semAcao(a, t){
   if (a === 'semRecarregar'){ await carregarSem(); }
   else if (a === 'semSub'){ s.sub = t.dataset.k; render(); carregarSem(); }
   else if (a === 'semAbreTouro'){ s.open[t.dataset.id] = !s.open[t.dataset.id]; render(); }
-  else if (a === 'semAbrir'){ s.f = {id:uid(), tipo:t.dataset.k, touro:'', bot:'', cx:'1', loc:'', doses:'', dbot:'', dcx:'1', para:'', retiro:'', obs:'', foto:null, thumb:null, caminho:null, msg:'', busy:false}; render(); }
+  else if (a === 'semAbrir'){ s.f = {id:uid(), tipo:t.dataset.k, touro:'', bot:'', cx:'1', loc:'', partida:'', doses:'', dbot:'', dcx:'1', para:'', retiro:'', obs:'', foto:null, thumb:null, caminho:null, msg:'', busy:false}; render(); }
   else if (a === 'semFechar'){ s.f = s.tf = s.bf = s.nf = s.hf = null; render(); }
   else if (a === 'semFoto'){ const r = await camera(s.f, 200); if (r === 'fallback') document.getElementById('fotoSem').click(); else if (r){ s.f.caminho = null; render(); } }
   else if (a === 'semSalvar') await semSalvar();
@@ -1192,17 +1198,18 @@ async function semSalvar(){
   const s = S.sem, f = s.f, t = f.tipo, porLocal = ['retirada','mudanca','perda'].includes(t);
   let bid, cx;
   if (!f.touro){ f.msg = 'Escolha o touro.'; return render(); }
-  if (porLocal){ if (!f.loc){ f.msg = 'Escolha de onde sai.'; return render(); } [bid, cx] = f.loc.split('|'); } else { bid = f.bot; cx = f.cx; if (!bid){ f.msg = 'Escolha o botijão.'; return render(); } }
+  let pt = '';
+  if (porLocal){ if (!f.loc){ f.msg = 'Escolha de onde sai.'; return render(); } const ps = f.loc.split('|'); bid = ps[0]; cx = ps[1]; pt = ps.slice(2).join('|'); } else { pt = semPt(f.partida); bid = f.bot; cx = f.cx; if (!bid){ f.msg = 'Escolha o botijão.'; return render(); } }
   const n = f.doses === '' ? NaN : Number(f.doses);
   if (isNaN(n) || n < 0 || Math.round(n) !== n || (t !== 'contagem' && n === 0)){ f.msg = t === 'contagem' ? 'Escreva quantas doses tem (pode ser 0).' : 'Escreva quantas doses (número inteiro, maior que 0).'; return render(); }
-  if (porLocal && n > semSaldo(f.touro, bid, cx)){ f.msg = `Só tem ${semSaldo(f.touro, bid, cx)} doses aí.`; return render(); }
+  if (porLocal && n > semSaldo(f.touro, bid, cx, pt)){ f.msg = `Só tem ${semSaldo(f.touro, bid, cx, pt)} doses aí.`; return render(); }
   if (t === 'mudanca'){ if (!f.dbot){ f.msg = 'Escolha para onde vai.'; return render(); } if (f.dbot === bid && Number(f.dcx) === Number(cx)){ f.msg = 'O destino é igual à origem.'; return render(); } }
   if (t === 'retirada'){ if (!f.para.trim()){ f.msg = 'Escreva para quem foi entregue.'; return render(); } if (!f.foto && !f.caminho){ f.msg = 'Tire a foto da caneca.'; return render(); } }
   if (!navigator.onLine){ f.msg = 'Sem internet. O controle de sêmen precisa de internet.'; return render(); }
   f.busy = true; f.msg = ''; render();
   try {
     if (t === 'retirada' && !f.caminho){ const c = 'semen/' + uid() + '.jpg'; await uploadFoto(c, f.foto); f.caminho = c; }
-    const r = await rpc('app_sem_mover', {p_token: await tok(), d:{id:f.id, tipo:t, touro_id:f.touro, botijao_id:bid, caneca:Number(cx), doses:n,
+    const r = await rpc('app_sem_mover', {p_token: await tok(), d:{id:f.id, tipo:t, touro_id:f.touro, partida:pt, botijao_id:bid, caneca:Number(cx), doses:n,
       destino_botijao_id: t === 'mudanca' ? f.dbot : null, destino_caneca: t === 'mudanca' ? Number(f.dcx) : null,
       entregue_para:f.para, retiro:f.retiro, obs:f.obs, foto_caminho: t === 'retirada' ? f.caminho : null}});
     s.f = null; toast(`${SEM_TIPOS[t]} salva. Esse touro tem ${r.total_touro} doses.`); await carregarSem();
