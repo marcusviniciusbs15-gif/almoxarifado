@@ -85,6 +85,18 @@ input[type=text],input[type=number],input[type=search],select{width:100%;min-hei
 .chip{display:inline-block;font-size:.78rem;font-weight:600;padding:2px 10px;border-radius:99px;background:var(--accent-soft);color:var(--accent);margin:4px 4px 0 0}
 .chip.warn{background:var(--warn-soft);color:var(--warn)}
 .chip.bad{background:var(--bad-soft);color:var(--bad)}
+.semacoes{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.semsub{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.semlinha{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.semnum{text-align:right;white-space:nowrap}.semnum b{font-size:1.4rem}
+.sembar{height:8px;border-radius:99px;background:var(--line);margin:10px 0;overflow:hidden}
+.sembar i{display:block;height:100%;background:var(--accent);border-radius:99px}.sembar i.bad{background:var(--bad)}
+.semlista{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:8px}
+.semlista li{border-top:1px solid var(--line);padding-top:8px;overflow-wrap:anywhere}
+.semalerta{background:var(--bad-soft);color:var(--bad);font-weight:700;border-radius:10px;padding:10px 12px;margin-bottom:10px}
+.semruim{border-color:var(--bad)}
+.semtouro{margin-bottom:12px}
+
 .toolbar{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .toolbar>*{flex:1 1 200px;min-width:0}
 .photo-pick{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
@@ -129,7 +141,8 @@ const LOCAIS_PADRAO = ['Vale do Arraia', 'Umuarama'];
 const ROLE = {admin:'Administrador', resp:'Responsável pelo almoxarifado', func:'Funcionário'};
 const ERROS = {sessao_invalida:'Entre de novo, com internet.', sem_permissao:'Você não tem permissão para isso.', foto_obrigatoria:'A foto é obrigatória.',
   dados_invalidos:'Dados inválidos.', produto_inexistente:'O produto não existe no sistema.', pin_invalido:'PIN inválido (4 a 6 números).',
-  conferencia_aberta:'Já existe uma conferência aberta.', sem_produtos:'Não há produtos cadastrados.', contagem_incompleta:'Faltou contar algum produto.', conferencia_cancelada:'Essa conferência foi cancelada.', sem_local:'Você ainda não foi ligado a um almoxarifado. Avise o administrador.'};
+  conferencia_aberta:'Já existe uma conferência aberta.', sem_produtos:'Não há produtos cadastrados.', contagem_incompleta:'Faltou contar algum produto.', conferencia_cancelada:'Essa conferência foi cancelada.', sem_local:'Você ainda não foi ligado a um almoxarifado. Avise o administrador.',
+  touro_inexistente:'Esse touro não existe.', botijao_inexistente:'Esse botijão não existe.', caneca_invalida:'Essa caneca não existe nesse botijão.', doses_insuficientes:'Não tem tantas doses nessa caneca.', falta_quem_recebeu:'Escreva para quem foi entregue.', nome_repetido:'Já existe um com esse nome.', nivel_acima_da_regua:'O nível é maior que a régua.', caneca_com_doses:'Tem doses em caneca que você quer tirar. Mude as doses de lugar antes.'};
 const traduz = c => ERROS[c] || ('Erro: ' + c);
 
 /* ---------- armazenamento no aparelho (IndexedDB, com reserva em memória) ---------- */
@@ -194,10 +207,12 @@ async function pinLocal(pin, salt){
 }
 
 /* ---------- estado ---------- */
+const semNovoPre = () => ({dados:null, tentou:false, carregando:false, sub:'touros', open:{}, f:null, tf:null, bf:null, nf:null, msg:''});
 const S = { user:null, tab:'produtos', emps:[], prods:[], fila:[], hist:[], equipe:[], online:navigator.onLine, syncing:false,
   loginFor:null, pin:'', loginErr:'', q:'', cat:'', draft:null, mov:null, movQ:'', detail:null, toast:'', pinFor:null,
   persistent:true, falhasLocais:{}, msgEquipe:'', local:null, locais:[], loginLocal:null, delAsk:false, delErr:'', bula:null, listaTxt:'',
-  conf:{pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, fotoExtra:false, zoom:null, msg:'', enviada:null, carregando:false} };
+  conf:{pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, fotoExtra:false, zoom:null, msg:'', enviada:null, carregando:false}, sem:null };
+S.sem = semNovoPre();
 const canRegister = () => S.user && (S.user.papel === 'admin' || S.user.papel === 'resp');
 const isAdmin = () => S.user && S.user.papel === 'admin';
 
@@ -383,6 +398,8 @@ function shell(body){
   if (S.user.papel === 'resp') tabs.splice(1, 0, ['acabando','Acabando']);
   if (isAdmin()) tabs.unshift(['resumo','Resumo']), tabs.push(['conf','Conferência'], ['equipe','Equipe'], ['historico','Histórico']);
   else if (S.user.papel === 'resp' && (S.conf.pend || S.conf.ultima)) tabs.push(['conf', S.conf.pend ? 'Conferência •' : 'Conferência']);
+  if (semVisivel()){ tabs.push(['semen', 'Sêmen' + (semAlertas() ? ' •' : '')]);
+    if (!S.sem.tentou && navigator.onLine){ S.sem.tentou = true; setTimeout(carregarSem, 0); } }
   const n = aEnviar().length;
   const st = `${S.online ? 'Conectado' : 'Sem internet'}${n ? ` · ${n} para enviar` : ''}${S.syncing ? ' · enviando…' : ''}`;
   return `<header class="top"><div class="brand">Almoxarifado<small>${esc(nomeLocal())}</small></div>
@@ -547,8 +564,8 @@ function render(){
   let html;
   if (!S.user) html = loginView();
   else {
-    const v = {resumo:resumoView, produtos:produtosView, acabando:acabandoView, mov:movView, novo:novoView, envios:enviosView, conf:confView, equipe:equipeView, historico:historicoView}[S.tab] || produtosView;
-    html = shell(v()) + detailView() + bulaView();
+    const v = {resumo:resumoView, produtos:produtosView, acabando:acabandoView, mov:movView, novo:novoView, envios:enviosView, conf:confView, equipe:equipeView, historico:historicoView, semen:(semVisivel() ? semenView : produtosView)}[S.tab] || produtosView;
+    html = shell(v()) + detailView() + bulaView() + (S.tab === 'semen' ? semSheets() : '');
   }
   if (S.pinFor){ const e = S.equipe.find(x=>x.id===S.pinFor); if (e) html += `<div class="overlay" data-act="closePin"><div class="sheet" role="dialog" aria-modal="true" aria-label="PIN de ${esc(e.nome)}" data-stop="1">
     <h2>PIN de ${esc(e.nome)}</h2><p class="hint">De 4 a 6 números. Passe o PIN para a pessoa e peça para não compartilhar.</p>
@@ -615,7 +632,7 @@ function camera(alvo, thumbMax){
 /* ---------- ações ---------- */
 $app.addEventListener('click', async ev => {
   const t = ev.target.closest('[data-act]'); if (!t) return;
-  if ((t.dataset.act === 'closeDetail' || t.dataset.act === 'bulaFechar' || t.dataset.act === 'closePin') && ev.target.closest('[data-stop]') && !ev.target.closest('button[data-act]')) return;
+  if ((t.dataset.act === 'closeDetail' || t.dataset.act === 'bulaFechar' || t.dataset.act === 'closePin' || t.dataset.act === 'semFechar') && ev.target.closest('[data-stop]') && !ev.target.closest('button[data-act]')) return;
   const a = t.dataset.act;
   if (a === 'tentar'){ await refreshEquipe(); render(); }
   else if (a === 'pickLocal'){ S.loginLocal = t.dataset.nome; render(); }
@@ -627,9 +644,10 @@ $app.addEventListener('click', async ev => {
   else if (a === 'ok') await submitPin();
   else if (a === 'logout'){
     if (S.user){ const sess = await kvGet('sess:' + S.user.id); if (sess && navigator.onLine && !S.fila.some(i => i.by.id === S.user.id && !i.enviado && i.estado !== 'erro')) {/* mantém a sessão do aparelho para envios e para entrar sem internet */} }
-    S.user=null; S.draft=null; S.mov=null; S.detail=null; S.prods=[]; S.conf={pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, zoom:null, msg:'', enviada:null, carregando:false}; render(); refreshEquipe();
+    S.user=null; S.draft=null; S.mov=null; S.detail=null; S.prods=[]; S.sem = semNovoPre(); S.conf={pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, zoom:null, msg:'', enviada:null, carregando:false}; render(); refreshEquipe();
   }
   else if (a === 'tab'){ S.tab = t.dataset.k; render();
+    if (S.tab === 'semen') await carregarSem();
     if (S.tab === 'conf') await carregarConf();
     if (S.tab === 'equipe') await carregarEquipe(); if (S.tab === 'historico' || S.tab === 'resumo') await carregarHist(); }
   else if (a === 'detail'){ S.detail = t.dataset.id; S.delAsk = false; S.delErr = ''; render(); }
@@ -640,6 +658,7 @@ $app.addEventListener('click', async ev => {
     try { await navigator.clipboard.writeText(S.listaTxt); toast('Lista copiada.'); } catch (e) {}
     render();
   }
+  else if (a.startsWith('sem')) await semAcao(a, t);
   else if (a === 'listaFechar'){ S.listaTxt = ''; render(); }
   else if (a === 'bulaFechar'){ S.bula = null; render(); }
   else if (a === 'bulaEditar'){ const p = listaProdutos().find(x => x.id === S.bula.pid); S.bula.edit = true; S.bula.animais = (p && p.bula_animais) || ''; S.bula.dosagem = (p && p.bula_dosagem) || ''; S.bula.vias = [...((p && p.bula_vias) || [])]; S.bula.msg = ''; render(); }
@@ -722,7 +741,8 @@ document.addEventListener('keydown', ev => {
 });
 $app.addEventListener('input', ev => {
   const t = ev.target;
-  if (t.id === 'q'){ S.q = t.value; render(); }
+  if (S.sem && semCampo(t)){ /* guardado */ }
+  else if (t.id === 'q'){ S.q = t.value; render(); }
   else if (t.id === 'mq'){ S.movQ = t.value; render(); }
   else if (t.dataset.cnt){ S.conf.vals[t.dataset.cnt] = t.value; if (t.value !== '' && !S.conf.tempos[t.dataset.cnt]) S.conf.tempos[t.dataset.cnt] = new Date().toISOString(); }
   else if (t.dataset.m && S.mov){ S.mov[t.dataset.m] = t.value; }
@@ -734,6 +754,13 @@ $app.addEventListener('change', async ev => {
     const lista = t.dataset.scope === 'bula' ? (S.bula && S.bula.vias) : (S.draft && (S.draft.bula_vias || (S.draft.bula_vias = [])));
     if (lista){ const i = lista.indexOf(t.dataset.via); if (t.checked && i < 0) lista.push(t.dataset.via); if (!t.checked && i >= 0) lista.splice(i, 1); }
   }
+  else if (t.id === 'fotoSem' && t.files[0] && S.sem.f){ const ok = await lerFoto(t.files[0], S.sem.f, '', 200); t.value = ''; if (ok){ S.sem.f.caminho = null; render(); } }
+  else if (S.sem && t.tagName === 'SELECT' && (t.dataset.sf || t.dataset.tf || t.dataset.bf || t.dataset.nf)){
+    semCampo(t); const f = S.sem.f;
+    if (f && t.dataset.sf === 'touro') f.loc = '';
+    if (f && t.dataset.sf === 'bot') f.cx = '1';
+    if (f && t.dataset.sf === 'dbot') f.dcx = '1';
+    render(); }
   else if (t.id === 'trocaLocal'){ await trocarLocal(t.value); }
   else if (t.dataset.empLocal){ const e = S.equipe.find(x => x.id === t.dataset.empLocal);
     try { await rpc('app_salvar_funcionario', {p_token: await tok(), p_id:e.id, p_nome:e.nome, p_papel:e.papel, p_ativo:e.ativo, p_local:t.value}); await carregarEquipe(); refreshEquipe(); toast('Almoxarifado de ' + e.nome.split(' ')[0] + ' mudou. Ele precisa entrar de novo.'); }
@@ -947,6 +974,224 @@ async function addEmp(){
   try { await rpc('app_salvar_funcionario', {p_token: await tok(), p_id:null, p_nome:n, p_papel:papel, p_ativo:true, p_local:(papel === 'admin' ? null : ((document.getElementById('novoLocal') || {}).value || null))}); await carregarEquipe(); refreshEquipe(); toast('Pessoa adicionada. Agora crie o PIN.'); }
   catch (err) { S.msgEquipe = err.rede ? 'Sem internet.' : traduz(err.erro); render(); }
 }
+/* ---------- SÊMEN E NITROGÊNIO (Umuarama) ---------- */
+const semVisivel = () => S.user && (isAdmin() || (S.local && S.local.nome === 'Umuarama'));
+const SEM_TIPOS = {entrada:'Entrada', retirada:'Retirada', mudanca:'Mudança de caneca', perda:'Perda', contagem:'Contagem real'};
+const SEM_DIA = 86400;
+const semPorId = (lista, id) => (lista || []).find(x => x.id === id);
+const semSaldo = (tid, bid, cx) => { const e = (S.sem.dados.estoque || []).find(x => x.touro_id === tid && x.botijao_id === bid && x.caneca === Number(cx)); return e ? e.doses : 0; };
+const semTotal = tid => (S.sem.dados.estoque || []).filter(x => x.touro_id === tid).reduce((s, x) => s + x.doses, 0);
+const semSemMedir = b => b.segundos == null || b.segundos > 7 * SEM_DIA;
+const semBaixo = b => b.nivel != null && b.nivel_minimo != null && b.nivel < b.nivel_minimo;
+const semAlertas = () => S.sem.dados ? S.sem.dados.botijoes.filter(b => semSemMedir(b) || semBaixo(b)).length : 0;
+function semHa(b){
+  if (b.segundos == null) return 'Nunca medido';
+  const d = Math.floor(b.segundos / SEM_DIA);
+  return d < 1 ? 'Medido hoje' : d === 1 ? 'Medido há 1 dia' : `Medido há ${d} dias`;
+}
+async function carregarSem(){
+  if (S.sem.carregando) return; S.sem.carregando = true;
+  try { S.sem.dados = await rpc('app_sem_dados', {p_token: await tok()}); S.sem.msg = ''; S.online = true; }
+  catch (e) { if (e.rede){ S.online = false; if (!S.sem.dados) S.sem.msg = 'Sem internet. O controle de sêmen só funciona com internet.'; } else S.sem.msg = traduz(e.erro); }
+  S.sem.carregando = false; render();
+}
+const optBot = (sel, tipos) => S.sem.dados.botijoes.filter(b => tipos.includes(b.tipo)).map(b => `<option value="${esc(b.id)}" ${sel === b.id ? 'selected' : ''}>${esc(b.nome)}</option>`).join('');
+const optCx = (n, sel) => Array.from({length:n}, (_, i) => `<option value="${i+1}" ${Number(sel) === i+1 ? 'selected' : ''}>Caneca ${i+1}</option>`).join('');
+
+function semenView(){
+  const s = S.sem, d = s.dados;
+  if (!d) return `<div class="panel"><h2>Sêmen e nitrogênio</h2><p class="hint">${esc(s.msg || (s.carregando ? 'Carregando…' : 'Toque para carregar.'))}</p>${s.carregando ? '' : '<button class="btn primary" data-act="semRecarregar" style="margin-top:12px">Tentar de novo</button>'}</div>`;
+  const subs = [['touros','Por touro'],['botijoes','Botijões e canecas'],['nitro','Nitrogênio' + (semAlertas() ? ' •' : '')],['hist','Movimentos']];
+  const nav = `<div class="semsub" role="tablist">${subs.map(([k,l]) => `<button class="btn small ${s.sub === k ? 'primary' : ''}" data-act="semSub" data-k="${k}" aria-pressed="${s.sub === k}">${l}</button>`).join('')}</div>`;
+  const acoes = d.pode_escrever ? `<div class="semacoes">${Object.entries(SEM_TIPOS).map(([k,l]) => `<button class="btn ${k === 'retirada' ? 'primary' : ''}" data-act="semAbrir" data-k="${k}">${l}</button>`).join('')}</div>` : `<p class="hint">Você pode ver o estoque. Entrada e saída são feitas pela responsável e pelo administrador.</p>`;
+  let corpo = '';
+  if (s.sub === 'touros') corpo = semTourosView();
+  else if (s.sub === 'botijoes') corpo = semBotijoesView();
+  else if (s.sub === 'nitro') corpo = semNitroView();
+  else corpo = semHistView();
+  return `${s.msg ? `<div class="banner">${esc(s.msg)}</div>` : ''}${acoes}${nav}${corpo}`;
+}
+function semTourosView(){
+  const d = S.sem.dados;
+  const lista = d.touros.map(t => ({t, tot: semTotal(t.id)}));
+  const geral = lista.reduce((n, x) => n + x.tot, 0);
+  const falta = lista.filter(x => x.t.limite > 0 && x.tot < x.t.limite).length;
+  const cards = lista.map(({t, tot}) => {
+    const lim = t.limite || 0, f = lim > 0 && tot < lim;
+    const pct = lim > 0 ? Math.min(100, Math.round(tot * 100 / lim)) : 0;
+    const locais = (d.estoque || []).filter(e => e.touro_id === t.id).sort((a,b) => (semPorId(d.botijoes, a.botijao_id)||{}).nome > (semPorId(d.botijoes, b.botijao_id)||{}).nome ? 1 : a.caneca - b.caneca);
+    const aberto = S.sem.open[t.id];
+    return `<div class="panel semtouro">
+      <div class="semlinha"><div><strong>${esc(t.nome)}</strong><div class="hint">${esc([t.raca, t.central].filter(Boolean).join(' · ') || 'sem raça/central')}</div></div>
+      <div class="semnum"><b>${tot}</b> doses${lim > 0 ? `<div class="hint">limite ${lim}</div>` : ''}</div></div>
+      ${lim > 0 ? `<div class="sembar" aria-hidden="true"><i class="${f ? 'bad' : ''}" style="width:${pct}%"></i></div>` : ''}
+      ${f ? `<span class="chip bad">Faltam ${lim - tot} doses</span>` : lim > 0 ? '<span class="chip">Dentro do limite</span>' : '<span class="chip warn">Sem limite definido</span>'}
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" data-act="semAbreTouro" data-id="${esc(t.id)}">${aberto ? 'Esconder onde está' : 'Onde está'}</button>
+      ${d.pode_escrever ? `<button class="btn small" data-act="semEditTouro" data-id="${esc(t.id)}">Editar</button>` : ''}</div>
+      ${aberto ? `<ul class="semlista">${locais.length ? locais.map(e => `<li>${esc((semPorId(d.botijoes, e.botijao_id)||{}).nome || '?')} · caneca ${e.caneca}: <b>${e.doses}</b></li>`).join('') : '<li>Sem doses guardadas.</li>'}</ul>` : ''}</div>`;
+  }).join('');
+  return `<div class="panel" style="margin-bottom:12px"><strong>${geral}</strong> doses no total${falta ? ` · <span class="chip bad">${falta} touro(s) abaixo do limite</span>` : ''}
+    ${d.pode_escrever ? '<div style="margin-top:10px"><button class="btn small" data-act="semNovoTouro">+ Novo touro</button></div>' : ''}</div>
+    ${cards || '<div class="panel"><p class="hint">Nenhum touro cadastrado ainda. Toque em "+ Novo touro".</p></div>'}`;
+}
+function semBotijoesView(){
+  const d = S.sem.dados;
+  return d.botijoes.filter(b => b.tipo !== 'nitrogenio').map(b => {
+    const linhas = Array.from({length:b.canecas}, (_, i) => {
+      const itens = (d.estoque || []).filter(e => e.botijao_id === b.id && e.caneca === i + 1);
+      const tot = itens.reduce((n, e) => n + e.doses, 0);
+      return `<li><b>Caneca ${i+1}</b>${tot ? ` · ${tot} doses` : ' · vazia'}${itens.map(e => `<div class="hint">${esc((semPorId(d.touros, e.touro_id)||{}).nome || '?')}: ${e.doses}</div>`).join('')}</li>`;
+    }).join('');
+    const tot = (d.estoque || []).filter(e => e.botijao_id === b.id).reduce((n, e) => n + e.doses, 0);
+    return `<div class="panel" style="margin-bottom:12px"><div class="semlinha"><strong>${esc(b.nome)}</strong><span>${tot} doses</span></div><div class="hint">${esc(b.porte || '')} ${b.tipo === 'transporte' ? '· transporte' : ''} · ${b.canecas} canecas</div><ul class="semlista">${linhas}</ul></div>`;
+  }).join('');
+}
+function semNitroView(){
+  const d = S.sem.dados;
+  return d.botijoes.map(b => {
+    const sm = semSemMedir(b), bx = semBaixo(b);
+    const alerta = sm ? `<div class="semalerta">⚠ ${b.segundos == null ? 'Nunca foi medido. Meça o nitrogênio.' : 'Está há mais de 7 dias sem medir. Meça o nitrogênio.'}</div>` : '';
+    const baixo = bx ? `<div class="semalerta">⚠ Nível baixo: ${b.nivel} cm (mínimo ${b.nivel_minimo} cm). Precisa completar.</div>` : '';
+    const pct = b.nivel != null && b.regua_max ? Math.min(100, Math.round(b.nivel * 100 / b.regua_max)) : 0;
+    const tipo = {semen:'Sêmen', transporte:'Transporte', nitrogenio:'Estoque de nitrogênio'}[b.tipo];
+    return `<div class="panel ${sm || bx ? 'semruim' : ''}" style="margin-bottom:12px">${alerta}${baixo}
+      <div class="semlinha"><div><strong>${esc(b.nome)}</strong><div class="hint">${esc(tipo)}${b.porte ? ' · ' + esc(b.porte) : ''}</div></div>
+      <div class="semnum">${b.nivel != null ? `<b>${b.nivel}</b> cm` : '—'}${b.regua_max ? `<div class="hint">régua 0 a ${b.regua_max}${b.nivel_minimo != null ? ` · mín. ${b.nivel_minimo}` : ''}</div>` : ''}</div></div>
+      ${b.regua_max ? `<div class="sembar" aria-hidden="true"><i class="${bx ? 'bad' : ''}" style="width:${pct}%"></i></div>` : ''}
+      <div class="hint">${esc(semHa(b))}${b.medido_em ? ' · ' + esc(fmtDate(b.medido_em)) : ''}</div>
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${d.pode_escrever ? `<button class="btn small primary" data-act="semMedir" data-id="${esc(b.id)}">Medir / completar</button>` : ''}${d.e_admin ? `<button class="btn small" data-act="semEditBot" data-id="${esc(b.id)}">Editar botijão</button>` : ''}</div></div>`;
+  }).join('') + (d.e_admin ? '<button class="btn small" data-act="semNovoBot">+ Novo botijão</button>' : '') +
+  `<h3 style="margin:16px 0 8px">Últimas medições</h3>` + ((d.niveis || []).length ? `<ul class="semlista">${d.niveis.slice(0, 20).map(n => `<li>${esc(fmtDate(n.quando))} · ${esc(n.botijao)}: <b>${n.nivel} cm</b>${n.tipo === 'reposicao' ? ' (completou' + (n.litros ? ' ' + n.litros + ' L' : '') + ')' : ''} · ${esc(n.quem || '')}</li>`).join('')}</ul>` : '<p class="hint">Nenhuma medição ainda.</p>');
+}
+function semHistView(){
+  const l = S.sem.dados.movimentos || [];
+  if (!l.length) return '<div class="panel"><p class="hint">Nenhum movimento ainda.</p></div>';
+  return `<ul class="semlista semhist">${l.map(m => {
+    const de = `${esc(m.botijao)} cx ${m.caneca}`;
+    const txt = m.tipo === 'mudanca' ? `${m.doses} doses de ${de} para ${esc(m.destino)} cx ${m.destino_caneca}` : m.tipo === 'contagem' ? `contou ${m.depois} em ${de} (sistema tinha ${m.antes})` : `${m.doses} doses ${m.tipo === 'entrada' ? 'em' : 'de'} ${de}`;
+    return `<li><b>${esc(SEM_TIPOS[m.tipo])}</b> · ${esc(m.touro)}<div>${txt}</div>
+      <div class="hint">${esc(fmtDate(m.quando))} · ${esc(m.quem || '')}${m.entregue_para ? ' · para ' + esc(m.entregue_para) : ''}${m.retiro ? ' · ' + esc(m.retiro) : ''}${m.obs ? ' · ' + esc(m.obs) : ''}${m.tem_foto ? ' · com foto' : ''}</div></li>`;
+  }).join('')}</ul>`;
+}
+
+/* folhas (formulários) */
+function semSheets(){
+  const s = S.sem; if (!S.user || !s.dados) return '';
+  let h = '';
+  const fim = (t, corpo) => `<div class="overlay" data-act="semFechar"><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(t)}" data-stop="1"><h2>${esc(t)}</h2>${corpo}</div></div>`;
+  if (s.f){
+    const f = s.f, d = s.dados, t = f.tipo, porLocal = ['retirada','mudanca','perda'].includes(t);
+    const locs = f.touro ? (d.estoque || []).filter(e => e.touro_id === f.touro).map(e => ({v: e.botijao_id + '|' + e.caneca, n: `${(semPorId(d.botijoes, e.botijao_id)||{}).nome} · caneca ${e.caneca} (${e.doses} doses)`})) : [];
+    let onde = '';
+    if (porLocal) onde = `<div class="field"><label for="sf-loc">De onde sai</label><select id="sf-loc" data-sf="loc" ${f.touro ? '' : 'disabled'}><option value="">${f.touro ? (locs.length ? 'Escolha…' : 'Esse touro não tem doses guardadas') : 'Escolha o touro primeiro'}</option>${locs.map(o => `<option value="${esc(o.v)}" ${f.loc === o.v ? 'selected' : ''}>${esc(o.n)}</option>`).join('')}</select></div>`;
+    else { const b = semPorId(d.botijoes, f.bot), saldo = f.touro && f.bot ? semSaldo(f.touro, f.bot, f.cx) : 0;
+      onde = `<div class="row"><div class="field"><label for="sf-bot">Botijão</label><select id="sf-bot" data-sf="bot"><option value="">Escolha…</option>${optBot(f.bot, ['semen','transporte'])}</select></div>
+      <div class="field"><label for="sf-cx">Caneca</label><select id="sf-cx" data-sf="cx" ${b ? '' : 'disabled'}>${b ? optCx(b.canecas, f.cx) : '<option value="">—</option>'}</select></div></div>
+      ${f.touro && f.bot ? `<p class="hint" style="margin-top:-8px;margin-bottom:12px">Hoje tem ${saldo} doses desse touro aí.</p>` : ''}`; }
+    let dest = '';
+    if (t === 'mudanca'){ const db = semPorId(d.botijoes, f.dbot);
+      dest = `<div class="row"><div class="field"><label for="sf-dbot">Vai para o botijão</label><select id="sf-dbot" data-sf="dbot"><option value="">Escolha…</option>${optBot(f.dbot, ['semen','transporte'])}</select></div>
+      <div class="field"><label for="sf-dcx">Caneca</label><select id="sf-dcx" data-sf="dcx" ${db ? '' : 'disabled'}>${db ? optCx(db.canecas, f.dcx) : '<option value="">—</option>'}</select></div></div>`; }
+    const extra = t === 'retirada' ? `<div class="field"><label for="sf-para">Entregue para</label><input id="sf-para" data-sf="para" value="${esc(f.para)}" maxlength="60" autocomplete="off" placeholder="Ex.: Marcus, Orlando, Marcio…"></div>
+      <div class="field"><label for="sf-ret">Retiro ou lote (opcional)</label><input id="sf-ret" data-sf="retiro" value="${esc(f.retiro)}" maxlength="120" autocomplete="off"></div>` : '';
+    const foto = t === 'retirada' ? `<div class="field"><input type="file" id="fotoSem" accept="image/*" capture="environment" hidden>
+      <button class="btn primary" data-act="semFoto">${f.thumb ? 'Tirar outra foto' : 'Tirar foto da caneca'}</button>
+      ${f.thumb ? `<img src="${esc(f.thumb)}" alt="Foto da caneca" style="display:block;margin-top:8px;max-width:200px;border-radius:10px">` : '<p class="hint">Fotografe a caneca com as racks. Obrigatório na retirada.</p>'}</div>` : '';
+    h += fim(SEM_TIPOS[t], `<div class="field"><label for="sf-touro">Touro</label><select id="sf-touro" data-sf="touro"><option value="">Escolha…</option>${d.touros.map(x => `<option value="${esc(x.id)}" ${f.touro === x.id ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></div>
+      ${onde}${dest}
+      <div class="field"><label for="sf-doses">${t === 'contagem' ? 'Quantas doses tem de verdade' : 'Quantas doses'}</label><input id="sf-doses" data-sf="doses" type="number" inputmode="numeric" min="0" value="${esc(f.doses)}"></div>
+      ${extra}<div class="field"><label for="sf-obs">Observação (opcional)</label><input id="sf-obs" data-sf="obs" value="${esc(f.obs)}" maxlength="300" autocomplete="off"></div>${foto}
+      <div class="err" role="alert">${esc(f.msg || '')}</div>
+      <div style="display:grid;gap:10px"><button class="btn primary" data-act="semSalvar" ${f.busy ? 'disabled' : ''}>${f.busy ? 'Salvando…' : 'Salvar'}</button><button class="btn" data-act="semFechar">Cancelar</button></div>`);
+  }
+  if (s.tf){ const f = s.tf;
+    h += fim(f.id ? 'Editar touro' : 'Novo touro', `<div class="field"><label for="tf-nome">Nome do touro</label><input id="tf-nome" data-tf="nome" value="${esc(f.nome)}" maxlength="80" autocomplete="off"></div>
+      <div class="row"><div class="field"><label for="tf-raca">Raça</label><input id="tf-raca" data-tf="raca" value="${esc(f.raca)}" maxlength="60" autocomplete="off"></div>
+      <div class="field"><label for="tf-cen">Central</label><input id="tf-cen" data-tf="central" value="${esc(f.central)}" maxlength="80" autocomplete="off"></div></div>
+      ${s.dados.e_admin ? `<div class="field"><label for="tf-lim">Limite de doses (mínimo para a estação de monta)</label><input id="tf-lim" data-tf="limite" type="number" inputmode="numeric" min="0" value="${esc(f.limite)}"><p class="hint">Só o administrador define o limite.</p></div>` : ''}
+      <div class="err" role="alert">${esc(f.msg || '')}</div>
+      <div style="display:grid;gap:10px"><button class="btn primary" data-act="semSalvarTouro">Salvar</button><button class="btn" data-act="semFechar">Cancelar</button></div>`); }
+  if (s.bf){ const f = s.bf;
+    h += fim(f.id ? 'Editar botijão' : 'Novo botijão', `<div class="field"><label for="bf-nome">Nome</label><input id="bf-nome" data-bf="nome" value="${esc(f.nome)}" maxlength="60" autocomplete="off"></div>
+      <div class="row"><div class="field"><label for="bf-tipo">Tipo</label><select id="bf-tipo" data-bf="tipo">${[['semen','Sêmen'],['transporte','Transporte'],['nitrogenio','Estoque de nitrogênio']].map(([v,l]) => `<option value="${v}" ${f.tipo === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field"><label for="bf-porte">Porte</label><input id="bf-porte" data-bf="porte" value="${esc(f.porte)}" maxlength="20" autocomplete="off" placeholder="grande, médio…"></div></div>
+      <div class="row"><div class="field"><label for="bf-cx">Número de canecas</label><input id="bf-cx" data-bf="canecas" type="number" inputmode="numeric" min="0" value="${esc(f.canecas)}"></div>
+      <div class="field"><label for="bf-reg">Régua vai até (cm)</label><input id="bf-reg" data-bf="regua" type="number" inputmode="decimal" min="0" value="${esc(f.regua)}"></div></div>
+      <div class="field"><label for="bf-min">Nível mínimo seguro (cm)</label><input id="bf-min" data-bf="minimo" type="number" inputmode="decimal" min="0" value="${esc(f.minimo)}"></div>
+      <div class="err" role="alert">${esc(f.msg || '')}</div>
+      <div style="display:grid;gap:10px"><button class="btn primary" data-act="semSalvarBot">Salvar</button><button class="btn" data-act="semFechar">Cancelar</button></div>`); }
+  if (s.nf){ const f = s.nf, b = semPorId(s.dados.botijoes, f.id);
+    h += fim('Nitrogênio · ' + (b ? b.nome : ''), `<div class="field"><label for="nf-niv">Nível na régua (cm)${b && b.regua_max ? `, de 0 a ${b.regua_max}` : ''}</label><input id="nf-niv" data-nf="nivel" type="number" inputmode="decimal" min="0" step="0.5" value="${esc(f.nivel)}"></div>
+      <div class="field"><label for="nf-tipo">O que foi feito</label><select id="nf-tipo" data-nf="tipo"><option value="leitura" ${f.tipo === 'leitura' ? 'selected' : ''}>Só medi</option><option value="reposicao" ${f.tipo === 'reposicao' ? 'selected' : ''}>Completei com nitrogênio (nível depois de completar)</option></select></div>
+      ${f.tipo === 'reposicao' ? `<div class="field"><label for="nf-l">Litros colocados (opcional)</label><input id="nf-l" data-nf="litros" type="number" inputmode="decimal" min="0" value="${esc(f.litros)}"></div>` : ''}
+      <div class="err" role="alert">${esc(f.msg || '')}</div>
+      <div style="display:grid;gap:10px"><button class="btn primary" data-act="semSalvarNivel">Salvar medição</button><button class="btn" data-act="semFechar">Cancelar</button></div>`); }
+  return h;
+}
+
+/* ações */
+async function semAcao(a, t){
+  const s = S.sem, d = s.dados;
+  if (a === 'semRecarregar'){ await carregarSem(); }
+  else if (a === 'semSub'){ s.sub = t.dataset.k; render(); carregarSem(); }
+  else if (a === 'semAbreTouro'){ s.open[t.dataset.id] = !s.open[t.dataset.id]; render(); }
+  else if (a === 'semAbrir'){ s.f = {id:uid(), tipo:t.dataset.k, touro:'', bot:'', cx:'1', loc:'', doses:'', dbot:'', dcx:'1', para:'', retiro:'', obs:'', foto:null, thumb:null, caminho:null, msg:'', busy:false}; render(); }
+  else if (a === 'semFechar'){ s.f = s.tf = s.bf = s.nf = null; render(); }
+  else if (a === 'semFoto'){ const r = await camera(s.f, 200); if (r === 'fallback') document.getElementById('fotoSem').click(); else if (r){ s.f.caminho = null; render(); } }
+  else if (a === 'semSalvar') await semSalvar();
+  else if (a === 'semNovoTouro'){ s.tf = {id:null, nome:'', raca:'', central:'', limite:'', msg:''}; render(); }
+  else if (a === 'semEditTouro'){ const x = semPorId(d.touros, t.dataset.id); s.tf = {id:x.id, nome:x.nome, raca:x.raca || '', central:x.central || '', limite:String(x.limite || ''), msg:''}; render(); }
+  else if (a === 'semSalvarTouro'){
+    const f = s.tf; if (!f.nome.trim()){ f.msg = 'Escreva o nome do touro.'; render(); return; }
+    try { await rpc('app_sem_touro', {p_token: await tok(), p_id:f.id, p_nome:f.nome.trim(), p_raca:f.raca, p_central:f.central, p_limite: d.e_admin ? (f.limite === '' ? null : Math.round(Number(f.limite))) : null});
+      s.tf = null; toast('Touro salvo.'); await carregarSem(); }
+    catch (e) { f.msg = e.rede ? 'Sem internet.' : traduz(e.erro); render(); }
+  }
+  else if (a === 'semNovoBot'){ s.bf = {id:null, nome:'', tipo:'semen', porte:'', canecas:'6', regua:'51', minimo:'20', msg:''}; render(); }
+  else if (a === 'semEditBot'){ const b = semPorId(d.botijoes, t.dataset.id); s.bf = {id:b.id, nome:b.nome, tipo:b.tipo, porte:b.porte || '', canecas:String(b.canecas), regua:b.regua_max == null ? '' : String(b.regua_max), minimo:b.nivel_minimo == null ? '' : String(b.nivel_minimo), msg:''}; render(); }
+  else if (a === 'semSalvarBot'){
+    const f = s.bf; if (!f.nome.trim()){ f.msg = 'Escreva o nome do botijão.'; render(); return; }
+    try { await rpc('app_sem_botijao', {p_token: await tok(), p_id:f.id, p_nome:f.nome.trim(), p_porte:f.porte, p_tipo:f.tipo, p_canecas:Math.round(Number(f.canecas || 0)), p_regua_max: f.regua === '' ? null : Number(f.regua), p_nivel_minimo: f.minimo === '' ? null : Number(f.minimo)});
+      s.bf = null; toast('Botijão salvo.'); await carregarSem(); }
+    catch (e) { f.msg = e.rede ? 'Sem internet.' : traduz(e.erro); render(); }
+  }
+  else if (a === 'semMedir'){ s.nf = {id:t.dataset.id, nivel:'', tipo:'leitura', litros:'', msg:''}; render(); }
+  else if (a === 'semSalvarNivel'){
+    const f = s.nf; if (f.nivel === '' || isNaN(Number(f.nivel))){ f.msg = 'Escreva o nível em centímetros.'; render(); return; }
+    try { await rpc('app_sem_nivel', {p_token: await tok(), p_botijao:f.id, p_nivel:Number(f.nivel), p_tipo:f.tipo, p_litros: f.tipo === 'reposicao' && f.litros !== '' ? Number(f.litros) : null});
+      s.nf = null; toast('Medição salva.'); await carregarSem(); }
+    catch (e) { f.msg = e.rede ? 'Sem internet.' : traduz(e.erro); render(); }
+  }
+}
+async function semSalvar(){
+  const s = S.sem, f = s.f, t = f.tipo, porLocal = ['retirada','mudanca','perda'].includes(t);
+  let bid, cx;
+  if (!f.touro){ f.msg = 'Escolha o touro.'; return render(); }
+  if (porLocal){ if (!f.loc){ f.msg = 'Escolha de onde sai.'; return render(); } [bid, cx] = f.loc.split('|'); } else { bid = f.bot; cx = f.cx; if (!bid){ f.msg = 'Escolha o botijão.'; return render(); } }
+  const n = f.doses === '' ? NaN : Number(f.doses);
+  if (isNaN(n) || n < 0 || Math.round(n) !== n || (t !== 'contagem' && n === 0)){ f.msg = t === 'contagem' ? 'Escreva quantas doses tem (pode ser 0).' : 'Escreva quantas doses (número inteiro, maior que 0).'; return render(); }
+  if (porLocal && n > semSaldo(f.touro, bid, cx)){ f.msg = `Só tem ${semSaldo(f.touro, bid, cx)} doses aí.`; return render(); }
+  if (t === 'mudanca'){ if (!f.dbot){ f.msg = 'Escolha para onde vai.'; return render(); } if (f.dbot === bid && Number(f.dcx) === Number(cx)){ f.msg = 'O destino é igual à origem.'; return render(); } }
+  if (t === 'retirada'){ if (!f.para.trim()){ f.msg = 'Escreva para quem foi entregue.'; return render(); } if (!f.foto && !f.caminho){ f.msg = 'Tire a foto da caneca.'; return render(); } }
+  if (!navigator.onLine){ f.msg = 'Sem internet. O controle de sêmen precisa de internet.'; return render(); }
+  f.busy = true; f.msg = ''; render();
+  try {
+    if (t === 'retirada' && !f.caminho){ const c = 'semen/' + uid() + '.jpg'; await uploadFoto(c, f.foto); f.caminho = c; }
+    const r = await rpc('app_sem_mover', {p_token: await tok(), d:{id:f.id, tipo:t, touro_id:f.touro, botijao_id:bid, caneca:Number(cx), doses:n,
+      destino_botijao_id: t === 'mudanca' ? f.dbot : null, destino_caneca: t === 'mudanca' ? Number(f.dcx) : null,
+      entregue_para:f.para, retiro:f.retiro, obs:f.obs, foto_caminho: t === 'retirada' ? f.caminho : null}});
+    s.f = null; toast(`${SEM_TIPOS[t]} salva. Esse touro tem ${r.total_touro} doses.`); await carregarSem();
+  } catch (e) { f.busy = false; f.msg = e.rede ? 'Sem internet. Tente de novo.' : e.erro === 'foto_recusada' ? 'O servidor recusou a foto. Tire outra.' : traduz(e.erro); render(); }
+}
+function semCampo(t){
+  const s = S.sem;
+  if (t.dataset.sf && s.f){ s.f[t.dataset.sf] = t.value; return 'sf'; }
+  if (t.dataset.tf && s.tf){ s.tf[t.dataset.tf] = t.value; return 'tf'; }
+  if (t.dataset.bf && s.bf){ s.bf[t.dataset.bf] = t.value; return 'bf'; }
+  if (t.dataset.nf && s.nf){ s.nf[t.dataset.nf] = t.value; return 'nf'; }
+  return null;
+}
+
 load();
 </script>
 </body>
