@@ -32,6 +32,7 @@ button{cursor:pointer}
 .cardw{position:relative}
 .bulabadge{position:absolute;top:8px;right:8px;padding:6px 12px;min-height:34px;border-radius:10px;border:2px solid #fff;background:#0b6b4f;color:#fff;font-weight:700;font-size:.85rem;box-shadow:0 1px 4px rgba(0,0,0,.45)}
 .bulabadge.vazia{background:#6b6b6b}
+.animais{margin-top:12px;padding:10px 12px;border-radius:10px;background:#fff1c2;color:#3b2f00;border:2px solid #d9a400;font-size:1.1rem}
 .viachk{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:600}
 .viachk input{width:24px;height:24px}
 div.localbar{display:flex;align-items:center;gap:10px;margin:0 0 10px;padding:10px 12px;border:2px solid var(--accent);border-radius:12px;background:var(--surface)}
@@ -521,9 +522,10 @@ function bulaView(){
   const b = S.bula; if (!b) return '';
   const p = listaProdutos().find(x => x.id === b.pid); if (!p) return '';
   const pode = isAdmin();
-  const vias = (p.bula_vias || []);
+  const vias = (p.bula_vias || []), tem = !!(p.bula_dosagem || vias.length || p.bula_animais);
   if (b.edit) return `<div class="overlay" data-act="bulaFechar"><div class="sheet" role="dialog" aria-modal="true" aria-label="Editar bula de ${esc(p.nome)}" data-stop="1">
     <h2>Bula de ${esc(p.nome)}</h2>
+    <div class="field"><label for="bula-a">Animais (para quais animais serve)</label><input type="text" id="bula-a" maxlength="200" value="${esc(b.animais)}" placeholder="Ex.: bovinos, equinos e suínos" autocomplete="off"></div>
     <div class="field"><label for="bula-d">Dosagem</label><textarea id="bula-d" rows="4" maxlength="600" placeholder="Ex.: 1 ml para cada 50 kg de peso">${esc(b.dosagem)}</textarea></div>
     <div class="field"><label>Modo de aplicação</label>${VIAS.map(([v,l]) => `<label class="viachk"><input type="checkbox" data-via="${v}" data-scope="bula" ${b.vias.includes(v) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
     <div class="hint">Se for outra via, escreva na dosagem.</div>
@@ -531,12 +533,13 @@ function bulaView(){
     <div style="display:grid;gap:10px;margin-top:12px"><button class="btn primary" data-act="bulaSalvar">Salvar bula</button><button class="btn" data-act="bulaFechar">Cancelar</button></div></div></div>`;
   return `<div class="overlay" data-act="bulaFechar"><div class="sheet" role="dialog" aria-modal="true" aria-label="Bula de ${esc(p.nome)}" data-stop="1">
     ${p.miniatura ? `<img class="big" src="${esc(p.miniatura)}" alt="Foto de ${esc(p.nome)}">` : ''}<h2>Bula · ${esc(p.nome)}</h2>
+    ${p.bula_animais ? `<div class="animais"><b>Animais: ${esc(p.bula_animais)}</b></div>` : ''}
     ${p.bula_dosagem || vias.length ? `
       <p style="margin-top:12px"><b>Dosagem</b><br><span style="font-size:1.15rem">${p.bula_dosagem ? esc(p.bula_dosagem) : '<span class="hint">não informada</span>'}</span></p>
       <p><b>Modo de aplicação</b><br>${vias.length ? vias.map(v => `<span class="chip" style="font-size:1rem">${esc(nomeVia(v))}</span>`).join(' ') : '<span class="hint">não informado</span>'}</p>`
-      : `<p class="hint" style="margin-top:12px">A bula deste produto ainda não foi preenchida.${pode ? '' : ' Peça ao responsável.'}</p>`}
+      : tem ? '' : `<p class="hint" style="margin-top:12px">A bula deste produto ainda não foi preenchida.${pode ? '' : ' Peça ao responsável.'}</p>`}
     ${b.msg ? `<div class="err" role="alert">${esc(b.msg)}</div>` : ''}
-    ${pode ? `<button class="btn" data-act="bulaEditar" style="width:100%;margin-top:14px">${p.bula_dosagem || vias.length ? 'Editar bula' : 'Preencher bula'}</button>` : ''}
+    ${pode ? `<button class="btn" data-act="bulaEditar" style="width:100%;margin-top:14px">${tem ? 'Editar bula' : 'Preencher bula'}</button>` : ''}
     <button class="btn" data-act="bulaFechar" style="width:100%;margin-top:10px">Fechar</button></div></div>`;
 }
 function render(){
@@ -630,7 +633,7 @@ $app.addEventListener('click', async ev => {
     if (S.tab === 'conf') await carregarConf();
     if (S.tab === 'equipe') await carregarEquipe(); if (S.tab === 'historico' || S.tab === 'resumo') await carregarHist(); }
   else if (a === 'detail'){ S.detail = t.dataset.id; S.delAsk = false; S.delErr = ''; render(); }
-  else if (a === 'bula'){ S.bula = {pid:t.dataset.id, edit:false, dosagem:'', vias:[], msg:''}; render(); }
+  else if (a === 'bula'){ S.bula = {pid:t.dataset.id, edit:false, dosagem:'', animais:'', vias:[], msg:''}; render(); }
   else if (a === 'listaVet'){
     S.listaTxt = listaProdutos().filter(p => p.categoria === 'Veterinário' && !p.pendente).sort((x,y) => x.nome.localeCompare(y.nome,'pt'))
       .map(p => `- ${p.nome} | princípio ativo: ${p.principio || '?'} | unidade: ${p.unidade}${p.bula_dosagem ? ' | bula já preenchida' : ''}`).join('\n') || 'Nenhum produto veterinário cadastrado.';
@@ -639,14 +642,14 @@ $app.addEventListener('click', async ev => {
   }
   else if (a === 'listaFechar'){ S.listaTxt = ''; render(); }
   else if (a === 'bulaFechar'){ S.bula = null; render(); }
-  else if (a === 'bulaEditar'){ const p = listaProdutos().find(x => x.id === S.bula.pid); S.bula.edit = true; S.bula.dosagem = (p && p.bula_dosagem) || ''; S.bula.vias = [...((p && p.bula_vias) || [])]; S.bula.msg = ''; render(); }
+  else if (a === 'bulaEditar'){ const p = listaProdutos().find(x => x.id === S.bula.pid); S.bula.edit = true; S.bula.animais = (p && p.bula_animais) || ''; S.bula.dosagem = (p && p.bula_dosagem) || ''; S.bula.vias = [...((p && p.bula_vias) || [])]; S.bula.msg = ''; render(); }
   else if (a === 'bulaSalvar'){
     const b = S.bula; if (!navigator.onLine){ b.msg = 'Precisa de internet para salvar a bula.'; render(); return; }
-    b.dosagem = (document.getElementById('bula-d') || {value:b.dosagem}).value;
+    b.dosagem = (document.getElementById('bula-d') || {value:b.dosagem}).value; b.animais = (document.getElementById('bula-a') || {value:b.animais || ''}).value;
     try {
-      await rpc('app_salvar_bula', {p_token: await tok(), p_id:b.pid, p_dosagem:b.dosagem.trim(), p_vias:b.vias});
-      const pr = S.prods.find(x => x.id === b.pid); if (pr){ pr.bula_dosagem = b.dosagem.trim() || null; pr.bula_vias = [...b.vias]; await kvSet(prodKey(S.user.id, S.local && S.local.id), S.prods); }
-      S.bula = {pid:b.pid, edit:false, dosagem:'', vias:[], msg:''}; toast('Bula salva.'); render();
+      await rpc('app_salvar_bula', {p_token: await tok(), p_id:b.pid, p_dosagem:b.dosagem.trim(), p_vias:b.vias, p_animais:(b.animais || '').trim()});
+      const pr = S.prods.find(x => x.id === b.pid); if (pr){ pr.bula_dosagem = b.dosagem.trim() || null; pr.bula_animais = (b.animais || '').trim() || null; pr.bula_vias = [...b.vias]; await kvSet(prodKey(S.user.id, S.local && S.local.id), S.prods); }
+      S.bula = {pid:b.pid, edit:false, dosagem:'', animais:'', vias:[], msg:''}; toast('Bula salva.'); render();
     } catch (e) { b.msg = e.rede ? 'Sem internet. Tente de novo.' : traduz(e.erro); render(); }
   }
   else if (a === 'closeDetail'){ S.detail = null; S.delAsk = false; S.delErr = ''; render(); }
