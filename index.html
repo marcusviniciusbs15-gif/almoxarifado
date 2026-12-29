@@ -219,7 +219,7 @@ const isAdmin = () => S.user && S.user.papel === 'admin';
 
 /* produtos do servidor + o que ainda está na fila deste aparelho */
 function listaProdutos(){
-  const adm = isAdmin();
+  const adm = veEst();
   const pend = S.fila.filter(i => i.estado !== 'erro');
   const base = S.prods.map(p => adm ? ({...p, estoque:Number(p.estoque) || 0}) : ({...p, estoque:undefined, minimo:undefined}));
   const ids = new Set(base.map(p => p.id));
@@ -234,7 +234,8 @@ function listaProdutos(){
   return base;
 }
 /* só o administrador vê quantidades; o responsável vê apenas quais produtos estão acabando */
-const low = p => isAdmin() ? (p.minimo > 0 && p.estoque <= p.minimo) : !!p.baixo;
+const veEst = () => isAdmin() || !!(S.user && S.user.papel === 'resp' && !S.conf.pend && S.prods.some(p => p.estoque != null));
+const low = p => veEst() ? (p.minimo > 0 && p.estoque <= p.minimo) : !!p.baixo;
 const aEnviar = () => S.fila.filter(i => !i.enviado && i.estado !== 'erro');
 
 /* ---------- carga inicial e sincronização ---------- */
@@ -398,7 +399,8 @@ function shell(body){
   tabs.push(['envios','Envios']);
   if (S.user.papel === 'resp') tabs.splice(1, 0, ['acabando','Acabando']);
   if (isAdmin()) tabs.unshift(['resumo','Resumo']), tabs.push(['conf','Conferência'], ['equipe','Equipe'], ['historico','Histórico']);
-  else if (S.user.papel === 'resp' && (S.conf.pend || S.conf.ultima)) tabs.push(['conf', S.conf.pend ? 'Conferência •' : 'Conferência']);
+  else if (veEst()) tabs.unshift(['resumo','Resumo']), tabs.push(['historico','Histórico']);
+  if (!isAdmin() && S.user.papel === 'resp' && (S.conf.pend || S.conf.ultima)) tabs.push(['conf', S.conf.pend ? 'Conferência •' : 'Conferência']);
   if (semVisivel()){ tabs.push(['semen', 'Sêmen' + (semAlertas() ? ' •' : '')]);
     if (!S.sem.tentou && navigator.onLine){ S.sem.tentou = true; setTimeout(carregarSem, 0); } }
   const n = aEnviar().length;
@@ -414,12 +416,12 @@ function shell(body){
 function productCard(p, act='detail'){
   const chips = [`<span class="chip">${esc(p.categoria)}</span>`];
   if (p.principio) chips.push(`<span class="chip">${esc(p.principio)}</span>`);
-  if (low(p)) chips.push(`<span class="chip warn">${isAdmin() ? 'Estoque baixo' : 'Acabando'}</span>`);
+  if (low(p)) chips.push(`<span class="chip warn">${veEst() ? 'Estoque baixo' : 'Acabando'}</span>`);
   if (p.pendente) chips.push('<span class="chip bad">Aguardando envio</span>');
   const img = p.miniatura ? `<img src="${esc(p.miniatura)}" alt="Foto de ${esc(p.nome)}">` : `<div class="noimg" aria-hidden="true">${esc((p.nome||'?').slice(0,1).toUpperCase())}</div>`;
   const vet = p.categoria === 'Veterinário' && !p.pendente;
   const selo = vet ? `<button type="button" class="bulabadge ${p.bula_dosagem || (p.bula_vias||[]).length ? '' : 'vazia'}" data-act="bula" data-id="${esc(p.id)}" aria-label="Bula de ${esc(p.nome)}">Bula</button>` : '';
-  return `<div class="cardw"><button class="card-btn" data-act="${act}" data-id="${esc(p.id)}" style="width:100%">${img}<div class="info"><div class="nm">${esc(p.nome)}</div>${isAdmin() ? `<div>${fmtQ(p.estoque)} ${esc(p.unidade)}</div>` : `<div class="hint">${esc(p.unidade)}</div>`}${chips.join('')}</div></button>${selo}</div>`;
+  return `<div class="cardw"><button class="card-btn" data-act="${act}" data-id="${esc(p.id)}" style="width:100%">${img}<div class="info"><div class="nm">${esc(p.nome)}</div>${veEst() ? `<div>${fmtQ(p.estoque)} ${esc(p.unidade)}</div>` : `<div class="hint">${esc(p.unidade)}</div>`}${chips.join('')}</div></button>${selo}</div>`;
 }
 function filtered(){
   const q = S.q.trim().toLowerCase();
@@ -450,18 +452,18 @@ function cotPainel(baixo){
   if (!c.init){ baixo.forEach(p => c.sel[p.id] = true); c.init = true; }
   const n = baixo.filter(p => c.sel[p.id]).length;
   return `<div class="panel" style="margin-bottom:16px"><h3>Pedir reposição</h3>
-    <p class="hint">Marque os produtos para a cotação. Se quiser, escreva a quantidade que precisa.</p>
+    <p class="hint">${isAdmin() ? 'Marque os produtos para a cotação. Se quiser, escreva a quantidade que precisa.' : 'Marque os produtos que precisam de cotação e escreva a quantidade que precisa. Depois envie a lista para o Marcus.'}</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 12px"><button class="btn small" data-act="cotTodos">Marcar todos</button><button class="btn small" data-act="cotLimpar">Desmarcar todos</button></div>
     <div class="list">${baixo.map(p => `<div class="item" style="align-items:center"><input type="checkbox" id="cot-${esc(p.id)}" data-cot="${esc(p.id)}" ${c.sel[p.id] ? 'checked' : ''} aria-label="Incluir ${esc(p.nome)}" style="width:24px;height:24px;flex:none">
       ${p.miniatura ? `<img src="${esc(p.miniatura)}" alt="" width="56" height="42">` : ''}<div class="grow"><label for="cot-${esc(p.id)}"><b>${esc(p.nome)}</b></label><div class="hint">${fmtQ(p.estoque)} ${esc(p.unidade)} em estoque · mínimo ${fmtQ(p.minimo)}</div></div>
       <input type="number" inputmode="decimal" min="0" data-cq="${esc(p.id)}" value="${esc(c.qtd[p.id] || '')}" placeholder="Qtd" aria-label="Quantidade de ${esc(p.nome)}" style="width:80px;flex:none"></div>`).join('')}</div>
-    <div class="field" style="margin-top:14px"><label for="cot-v">Nome do vendedor (opcional)</label><input id="cot-v" data-cv="1" value="${esc(c.vend)}" autocomplete="off" maxlength="60"></div>
+    ${isAdmin() ? `<div class="field" style="margin-top:14px"><label for="cot-v">Nome do vendedor (opcional)</label><input id="cot-v" data-cv="1" value="${esc(c.vend)}" autocomplete="off" maxlength="60"></div>` : '<div style="height:14px"></div>'}
     <button class="btn primary" data-act="cotMontar" style="width:100%" ${n ? '' : 'disabled'}>Criar lista da cotação (${n})</button></div>`;
 }
 function cotSheet(){
   const c = S.cot; if (!c.texto) return '';
   return `<div class="overlay" data-act="cotFechar"><div class="sheet" role="dialog" aria-modal="true" aria-label="Lista da cotação" data-stop="1">
-    <h2>Lista da cotação</h2><p class="hint">Confira o texto. Você pode mandar direto pelo WhatsApp ou copiar.</p>
+    <h2>Lista da cotação</h2><p class="hint">Confira o texto. ${isAdmin() ? 'Você pode mandar direto pelo WhatsApp ou copiar.' : 'Envie pelo WhatsApp e escolha o Marcus na lista de contatos.'}</p>
     <textarea id="cotTxt" rows="12" readonly style="width:100%;margin:10px 0">${esc(c.texto)}</textarea>
     <div style="display:grid;gap:10px"><a class="btn primary" href="https://wa.me/?text=${encodeURIComponent(c.texto)}" target="_blank" rel="noopener" style="text-align:center;text-decoration:none">Enviar pelo WhatsApp</a>
     <button class="btn" data-act="cotCopiar">Copiar o texto</button><button class="btn" data-act="cotFechar">Fechar</button></div></div></div>`;
@@ -469,6 +471,10 @@ function cotSheet(){
 function cotTexto(){
   const c = S.cot, itens = listaProdutos().filter(low).filter(p => c.sel[p.id]).sort((a,b) => a.nome.localeCompare(b.nome,'pt'));
   const linhas = itens.map((p, i) => `${i+1}. ${p.nome}${p.categoria === 'Veterinário' && p.principio ? ' (' + p.principio + ')' : ''}${Number(c.qtd[p.id]) > 0 ? ' - ' + fmtQ(c.qtd[p.id]) + ' ' + p.unidade : ''}`);
+  if (!isAdmin()){
+    const ls = itens.map((p, i) => `${i+1}. ${p.nome}${p.categoria === 'Veterinário' && p.principio ? ' (' + p.principio + ')' : ''} - estoque ${fmtQ(p.estoque)} ${p.unidade}, mínimo ${fmtQ(p.minimo)}${Number(c.qtd[p.id]) > 0 ? ' - preciso de ' + fmtQ(c.qtd[p.id]) + ' ' + p.unidade : ''}`);
+    return `Lista para cotação - ${nomeLocal()}\nEnviada por ${S.user.nome}\n\n${ls.join('\n')}`;
+  }
   return `${c.vend.trim() ? 'Olá, ' + c.vend.trim() + '!' : 'Olá!'} Preciso de cotação para a Fazenda Vale do Arraia:\n\n${linhas.join('\n')}\n\nPor favor, me envie o preço de cada item, o prazo de entrega e a condição de pagamento. Obrigado!`;
 }
 function histLista(l){
@@ -520,7 +526,7 @@ function movView(){
   }
   const ent = m.tipo === 'entrada';
   return `<div class="panel"><div class="item" style="padding-top:0">${p.miniatura?`<img src="${esc(p.miniatura)}" alt="Foto de ${esc(p.nome)}" width="72" height="54">`:''}
-    <div class="grow"><b>${esc(p.nome)}</b>${isAdmin() ? `<div class="hint">No estoque: ${fmtQ(p.estoque)} ${esc(p.unidade)}</div>` : ''}</div><button class="btn small" data-act="movBack">Trocar produto</button></div>
+    <div class="grow"><b>${esc(p.nome)}</b>${veEst() ? `<div class="hint">No estoque: ${fmtQ(p.estoque)} ${esc(p.unidade)}</div>` : ''}</div><button class="btn small" data-act="movBack">Trocar produto</button></div>
     <div class="row" style="margin:12px 0"><button class="btn ${ent?'':'primary'}" data-act="movTipo" data-k="retirada">Retirada</button><button class="btn ${ent?'primary':''}" data-act="movTipo" data-k="entrada">Entrada</button></div>
     <div class="field"><label for="m-q">Quantidade (${esc(p.unidade)})</label><input type="number" step="any" inputmode="decimal" min="0" id="m-q" data-m="qtd" value="${esc(m.qtd)}"></div>
     <div class="field"><label>Foto (obrigatória)</label><div class="photo-pick">
@@ -547,7 +553,7 @@ function equipeView(){
 function detailView(){
   const p = listaProdutos().find(x => x.id === S.detail); if (!p) return '';
   const same = p.principio ? listaProdutos().filter(x => x.id !== p.id && x.principio && x.principio.trim().toLowerCase() === p.principio.trim().toLowerCase()) : [];
-  const adm = isAdmin(), total = adm ? [p, ...same].reduce((s,x) => s + x.estoque, 0) : 0;
+  const adm = veEst(), total = adm ? [p, ...same].reduce((s,x) => s + x.estoque, 0) : 0;
   return `<div class="overlay" data-act="closeDetail"><div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(p.nome)}" data-stop="1">
     ${p.miniatura?`<img class="big" src="${esc(p.miniatura)}" alt="Foto de ${esc(p.nome)}">`:''}<h2>${esc(p.nome)}</h2>
     <p class="hint">${p.codigo?`Código ${esc(p.codigo)} · `:''}${esc(p.categoria)}</p>
@@ -591,6 +597,7 @@ function render(){
   let html;
   if (!S.user) html = loginView();
   else {
+    if ((S.tab === 'resumo' || S.tab === 'historico') && !veEst()) S.tab = 'produtos';
     const v = {resumo:resumoView, produtos:produtosView, acabando:acabandoView, mov:movView, novo:novoView, envios:enviosView, conf:confView, equipe:equipeView, historico:historicoView, semen:(semVisivel() ? semenView : produtosView)}[S.tab] || produtosView;
     html = shell(v()) + detailView() + bulaView() + cotSheet() + (S.tab === 'semen' ? semSheets() : '');
   }
@@ -834,11 +841,11 @@ async function saveMov(){
   const q = Number(m.qtd);
   if (!m.foto){ err.textContent = 'A foto é obrigatória. Toque em "Tirar foto".'; return; }
   if (!(q > 0)){ err.textContent = 'Digite a quantidade (maior que zero).'; return; }
-  if (isAdmin() && m.tipo === 'retirada' && q > p.estoque){ err.textContent = `Só tem ${fmtQ(p.estoque)} ${p.unidade} no estoque.`; return; }
+  if (veEst() && m.tipo === 'retirada' && q > p.estoque){ err.textContent = `Só tem ${fmtQ(p.estoque)} ${p.unidade} no estoque.`; return; }
   const id = uid(), obs = m.obs.trim();
   const payload = {cliente_id:id, produto_id:p.id, tipo:m.tipo, quantidade:q, observacao:obs, foto_caminho:`movimento/${id}.jpg`,
     miniatura:m.thumb, ocorrido_em:new Date().toISOString()};
-  const depois = isAdmin() ? p.estoque + (m.tipo === 'entrada' ? q : -q) : 0, baixo = isAdmin() && m.tipo === 'retirada' && p.minimo > 0 && depois <= p.minimo;
+  const depois = veEst() ? p.estoque + (m.tipo === 'entrada' ? q : -q) : 0, baixo = veEst() && m.tipo === 'retirada' && p.minimo > 0 && depois <= p.minimo;
   await enfileirar({id, tipo:'mov', by:{id:S.user.id, nome:S.user.nome}, payload, foto:m.foto, thumb:m.thumb, criadoEm:Date.now(), estado:'pendente',
     resumo:`${m.tipo==='entrada'?'deu entrada em':'retirou'} ${fmtQ(q)} ${p.unidade} de ${p.nome}`});
   S.mov = null; S.movQ = '';
