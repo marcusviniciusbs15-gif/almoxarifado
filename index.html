@@ -213,6 +213,7 @@ const S = { user:null, tab:'produtos', emps:[], prods:[], fila:[], hist:[], equi
   persistent:true, falhasLocais:{}, msgEquipe:'', local:null, locais:[], loginLocal:null, delAsk:false, delErr:'', bula:null, listaTxt:'',
   conf:{pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, fotoExtra:false, zoom:null, msg:'', enviada:null, carregando:false}, sem:null };
 S.sem = semNovoPre();
+S.cot = {init:false, sel:{}, qtd:{}, vend:'', texto:''};
 const canRegister = () => S.user && (S.user.papel === 'admin' || S.user.papel === 'resp');
 const isAdmin = () => S.user && S.user.papel === 'admin';
 
@@ -441,8 +442,34 @@ function resumoView(){
     <div class="stat ${baixo.length?'warn':''}"><b>${baixo.length}</b><span>com estoque baixo</span></div>
     <div class="stat"><b>${vet}</b><span>veterinários</span></div>
     <div class="stat"><b>${eq}</b><span>pessoas com acesso</span></div></div>
-    ${baixo.length?`<div class="panel" style="margin-bottom:16px"><h3>Pedir reposição</h3><div class="list">${baixo.map(p=>`<div class="item">${p.miniatura?`<img src="${esc(p.miniatura)}" alt="" width="56" height="42">`:''}<div class="grow"><b>${esc(p.nome)}</b><div class="hint">${fmtQ(p.estoque)} ${esc(p.unidade)} em estoque · mínimo ${fmtQ(p.minimo)}</div></div></div>`).join('')}</div></div>`:''}
+    ${baixo.length ? cotPainel(baixo) : ''}
     <div class="panel"><h3>Últimas movimentações</h3>${histLista(S.hist.slice(0,6))}</div>`;
+}
+function cotPainel(baixo){
+  const c = S.cot;
+  if (!c.init){ baixo.forEach(p => c.sel[p.id] = true); c.init = true; }
+  const n = baixo.filter(p => c.sel[p.id]).length;
+  return `<div class="panel" style="margin-bottom:16px"><h3>Pedir reposição</h3>
+    <p class="hint">Marque os produtos para a cotação. Se quiser, escreva a quantidade que precisa.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 12px"><button class="btn small" data-act="cotTodos">Marcar todos</button><button class="btn small" data-act="cotLimpar">Desmarcar todos</button></div>
+    <div class="list">${baixo.map(p => `<div class="item" style="align-items:center"><input type="checkbox" id="cot-${esc(p.id)}" data-cot="${esc(p.id)}" ${c.sel[p.id] ? 'checked' : ''} aria-label="Incluir ${esc(p.nome)}" style="width:24px;height:24px;flex:none">
+      ${p.miniatura ? `<img src="${esc(p.miniatura)}" alt="" width="56" height="42">` : ''}<div class="grow"><label for="cot-${esc(p.id)}"><b>${esc(p.nome)}</b></label><div class="hint">${fmtQ(p.estoque)} ${esc(p.unidade)} em estoque · mínimo ${fmtQ(p.minimo)}</div></div>
+      <input type="number" inputmode="decimal" min="0" data-cq="${esc(p.id)}" value="${esc(c.qtd[p.id] || '')}" placeholder="Qtd" aria-label="Quantidade de ${esc(p.nome)}" style="width:80px;flex:none"></div>`).join('')}</div>
+    <div class="field" style="margin-top:14px"><label for="cot-v">Nome do vendedor (opcional)</label><input id="cot-v" data-cv="1" value="${esc(c.vend)}" autocomplete="off" maxlength="60"></div>
+    <button class="btn primary" data-act="cotMontar" style="width:100%" ${n ? '' : 'disabled'}>Criar lista da cotação (${n})</button></div>`;
+}
+function cotSheet(){
+  const c = S.cot; if (!c.texto) return '';
+  return `<div class="overlay" data-act="cotFechar"><div class="sheet" role="dialog" aria-modal="true" aria-label="Lista da cotação" data-stop="1">
+    <h2>Lista da cotação</h2><p class="hint">Confira o texto. Você pode mandar direto pelo WhatsApp ou copiar.</p>
+    <textarea id="cotTxt" rows="12" readonly style="width:100%;margin:10px 0">${esc(c.texto)}</textarea>
+    <div style="display:grid;gap:10px"><a class="btn primary" href="https://wa.me/?text=${encodeURIComponent(c.texto)}" target="_blank" rel="noopener" style="text-align:center;text-decoration:none">Enviar pelo WhatsApp</a>
+    <button class="btn" data-act="cotCopiar">Copiar o texto</button><button class="btn" data-act="cotFechar">Fechar</button></div></div></div>`;
+}
+function cotTexto(){
+  const c = S.cot, itens = listaProdutos().filter(low).filter(p => c.sel[p.id]).sort((a,b) => a.nome.localeCompare(b.nome,'pt'));
+  const linhas = itens.map((p, i) => `${i+1}. ${p.nome}${p.categoria === 'Veterinário' && p.principio ? ' (' + p.principio + ')' : ''}${Number(c.qtd[p.id]) > 0 ? ' - ' + fmtQ(c.qtd[p.id]) + ' ' + p.unidade : ''}`);
+  return `${c.vend.trim() ? 'Olá, ' + c.vend.trim() + '!' : 'Olá!'} Preciso de cotação para a Fazenda Vale do Arraia:\n\n${linhas.join('\n')}\n\nPor favor, me envie o preço de cada item, o prazo de entrega e a condição de pagamento. Obrigado!`;
 }
 function histLista(l){
   if (!l.length) return `<p class="hint">${S.online ? 'Nada registrado ainda.' : 'Sem internet. O histórico aparece quando a conexão voltar.'}</p>`;
@@ -565,7 +592,7 @@ function render(){
   if (!S.user) html = loginView();
   else {
     const v = {resumo:resumoView, produtos:produtosView, acabando:acabandoView, mov:movView, novo:novoView, envios:enviosView, conf:confView, equipe:equipeView, historico:historicoView, semen:(semVisivel() ? semenView : produtosView)}[S.tab] || produtosView;
-    html = shell(v()) + detailView() + bulaView() + (S.tab === 'semen' ? semSheets() : '');
+    html = shell(v()) + detailView() + bulaView() + cotSheet() + (S.tab === 'semen' ? semSheets() : '');
   }
   if (S.pinFor){ const e = S.equipe.find(x=>x.id===S.pinFor); if (e) html += `<div class="overlay" data-act="closePin"><div class="sheet" role="dialog" aria-modal="true" aria-label="PIN de ${esc(e.nome)}" data-stop="1">
     <h2>PIN de ${esc(e.nome)}</h2><p class="hint">De 4 a 6 números. Passe o PIN para a pessoa e peça para não compartilhar.</p>
@@ -632,7 +659,7 @@ function camera(alvo, thumbMax){
 /* ---------- ações ---------- */
 $app.addEventListener('click', async ev => {
   const t = ev.target.closest('[data-act]'); if (!t) return;
-  if ((t.dataset.act === 'closeDetail' || t.dataset.act === 'bulaFechar' || t.dataset.act === 'closePin' || t.dataset.act === 'semFechar') && ev.target.closest('[data-stop]') && !ev.target.closest('button[data-act]')) return;
+  if ((t.dataset.act === 'closeDetail' || t.dataset.act === 'bulaFechar' || t.dataset.act === 'closePin' || t.dataset.act === 'semFechar' || t.dataset.act === 'cotFechar') && ev.target.closest('[data-stop]') && !ev.target.closest('button[data-act]')) return;
   const a = t.dataset.act;
   if (a === 'tentar'){ await refreshEquipe(); render(); }
   else if (a === 'pickLocal'){ S.loginLocal = t.dataset.nome; render(); }
@@ -644,7 +671,7 @@ $app.addEventListener('click', async ev => {
   else if (a === 'ok') await submitPin();
   else if (a === 'logout'){
     if (S.user){ const sess = await kvGet('sess:' + S.user.id); if (sess && navigator.onLine && !S.fila.some(i => i.by.id === S.user.id && !i.enviado && i.estado !== 'erro')) {/* mantém a sessão do aparelho para envios e para entrar sem internet */} }
-    S.user=null; S.draft=null; S.mov=null; S.detail=null; S.prods=[]; S.sem = semNovoPre(); S.conf={pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, zoom:null, msg:'', enviada:null, carregando:false}; render(); refreshEquipe();
+    S.user=null; S.draft=null; S.mov=null; S.detail=null; S.prods=[]; S.sem = semNovoPre(); S.cot = {init:false, sel:{}, qtd:{}, vend:'', texto:''}; S.conf={pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, zoom:null, msg:'', enviada:null, carregando:false}; render(); refreshEquipe();
   }
   else if (a === 'tab'){ S.tab = t.dataset.k; render();
     if (S.tab === 'semen') await carregarSem();
@@ -658,6 +685,11 @@ $app.addEventListener('click', async ev => {
     try { await navigator.clipboard.writeText(S.listaTxt); toast('Lista copiada.'); } catch (e) {}
     render();
   }
+  else if (a === 'cotTodos'){ listaProdutos().filter(low).forEach(p => S.cot.sel[p.id] = true); render(); }
+  else if (a === 'cotLimpar'){ S.cot.sel = {}; render(); }
+  else if (a === 'cotMontar'){ S.cot.texto = cotTexto(); render(); }
+  else if (a === 'cotFechar'){ S.cot.texto = ''; render(); }
+  else if (a === 'cotCopiar'){ try { await navigator.clipboard.writeText(S.cot.texto); toast('Texto copiado.'); } catch (e) { const ta = document.getElementById('cotTxt'); if (ta){ ta.select(); } toast('Selecione o texto e copie.'); } }
   else if (a.startsWith('sem')) await semAcao(a, t);
   else if (a === 'listaFechar'){ S.listaTxt = ''; render(); }
   else if (a === 'bulaFechar'){ S.bula = null; render(); }
@@ -741,7 +773,9 @@ document.addEventListener('keydown', ev => {
 });
 $app.addEventListener('input', ev => {
   const t = ev.target;
-  if (S.sem && semCampo(t)){ /* guardado */ }
+  if (t.dataset.cq){ S.cot.qtd[t.dataset.cq] = t.value; }
+  else if (t.dataset.cv){ S.cot.vend = t.value; }
+  else if (S.sem && semCampo(t)){ /* guardado */ }
   else if (t.id === 'q'){ S.q = t.value; render(); }
   else if (t.id === 'mq'){ S.movQ = t.value; render(); }
   else if (t.dataset.cnt){ S.conf.vals[t.dataset.cnt] = t.value; if (t.value !== '' && !S.conf.tempos[t.dataset.cnt]) S.conf.tempos[t.dataset.cnt] = new Date().toISOString(); }
@@ -750,7 +784,8 @@ $app.addEventListener('input', ev => {
 });
 $app.addEventListener('change', async ev => {
   const t = ev.target;
-  if (t.dataset.via){
+  if (t.dataset.cot){ S.cot.sel[t.dataset.cot] = t.checked; render(); }
+  else if (t.dataset.via){
     const lista = t.dataset.scope === 'bula' ? (S.bula && S.bula.vias) : (S.draft && (S.draft.bula_vias || (S.draft.bula_vias = [])));
     if (lista){ const i = lista.indexOf(t.dataset.via); if (t.checked && i < 0) lista.push(t.dataset.via); if (!t.checked && i >= 0) lista.splice(i, 1); }
   }
