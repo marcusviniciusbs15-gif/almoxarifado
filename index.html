@@ -85,6 +85,10 @@ input[type=text],input[type=number],input[type=search],select{width:100%;min-hei
 .chip{display:inline-block;font-size:.78rem;font-weight:600;padding:2px 10px;border-radius:99px;background:var(--accent-soft);color:var(--accent);margin:4px 4px 0 0}
 .chip.warn{background:var(--warn-soft);color:var(--warn)}
 .chip.bad{background:var(--bad-soft);color:var(--bad)}
+.fala{width:44px;height:44px;min-width:44px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--accent);display:inline-grid;place-items:center;padding:0;cursor:pointer;flex:none}
+.fala svg{width:22px;height:22px;fill:currentColor;pointer-events:none}
+.duplo{display:flex;gap:6px;align-items:center}.duplo .btn{flex:1}
+.lblfala{display:flex;align-items:center;gap:8px;margin-bottom:6px}.lblfala label{margin:0}
 .semacoes{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .semsub{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
 .semlinha{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
@@ -257,6 +261,18 @@ async function refreshEquipe(){
   catch (e) { if (e.rede) S.online = false; }
 }
 const prodKey = (uid, lid) => 'produtos:' + uid + (lid ? ':' + lid : '');
+const ICONE_FALA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4h4l5 4V6L7 10H3zm13.5 2a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
+const fala = (txt) => `<button type="button" class="fala" data-act="falar" data-fala="${esc(txt)}" aria-label="Ouvir: ${esc(txt)}">${ICONE_FALA}</button>`;
+function falar(txt){
+  try {
+    const ss = window.speechSynthesis;
+    if (!ss || !window.SpeechSynthesisUtterance){ toast('Este aparelho não tem voz para falar.'); return; }
+    ss.cancel();
+    const u = new SpeechSynthesisUtterance(txt); u.lang = 'pt-BR'; u.rate = 0.9; u.volume = 1;
+    const v = (ss.getVoices() || []).find(x => /^pt[-_]BR/i.test(x.lang)); if (v) u.voice = v;
+    ss.speak(u);
+  } catch (e) { toast('Não consegui falar agora.'); }
+}
 const nomeLocal = () => (S.local && S.local.nome) || 'Fazenda Vale do Arraia';
 async function refreshLocal(token){
   try {
@@ -520,22 +536,22 @@ function movView(){
   if (!p){
     const q = S.movQ.trim().toLowerCase();
     const list = todos.filter(x => !q || [x.nome,x.principio,x.codigo].some(v => String(v||'').toLowerCase().includes(q))).sort((a,b)=>a.nome.localeCompare(b.nome,'pt'));
-    return `<div class="panel"><h2 style="margin-bottom:12px">Qual produto?</h2>
+    return `<div class="panel"><div class="lblfala" style="margin-bottom:12px"><h2>Qual produto?</h2>${fala('Qual produto? Procure e toque no produto.')}</div>
       <div class="field"><input type="search" id="mq" placeholder="Buscar por nome ou princípio ativo" value="${esc(S.movQ)}" aria-label="Buscar produto"></div>
       ${list.length ? `<div class="grid">${list.map(x=>productCard(x,'movPick')).join('')}</div>` : '<p class="hint">Nada encontrado.</p>'}</div>`;
   }
   const ent = m.tipo === 'entrada';
   return `<div class="panel"><div class="item" style="padding-top:0">${p.miniatura?`<img src="${esc(p.miniatura)}" alt="Foto de ${esc(p.nome)}" width="72" height="54">`:''}
-    <div class="grow"><b>${esc(p.nome)}</b>${veEst() ? `<div class="hint">No estoque: ${fmtQ(p.estoque)} ${esc(p.unidade)}</div>` : ''}</div><button class="btn small" data-act="movBack">Trocar produto</button></div>
-    <div class="row" style="margin:12px 0"><button class="btn ${ent?'':'primary'}" data-act="movTipo" data-k="retirada">Retirada</button><button class="btn ${ent?'primary':''}" data-act="movTipo" data-k="entrada">Entrada</button></div>
-    <div class="field"><label for="m-q">Quantidade (${esc(p.unidade)})</label><input type="number" step="any" inputmode="decimal" min="0" id="m-q" data-m="qtd" value="${esc(m.qtd)}"></div>
-    <div class="field"><label>Foto (obrigatória)</label><div class="photo-pick">
+    ${fala(p.nome)}<div class="grow"><b>${esc(p.nome)}</b>${veEst() ? `<div class="hint">No estoque: ${fmtQ(p.estoque)} ${esc(p.unidade)}</div>` : ''}</div><button class="btn small" data-act="movBack">Trocar produto</button></div>
+    <div class="row" style="margin:12px 0"><div class="duplo"><button class="btn ${ent?'':'primary'}" data-act="movTipo" data-k="retirada">Retirada</button>${fala('Retirada. Quando você está levando o produto.')}</div><div class="duplo"><button class="btn ${ent?'primary':''}" data-act="movTipo" data-k="entrada">Entrada</button>${fala('Entrada. Quando o produto está chegando no almoxarifado.')}</div></div>
+    <div class="field"><div class="lblfala"><label for="m-q">Quantidade (${esc(p.unidade)})</label>${fala(ent ? 'Quantidade. Anote quantos você está recebendo.' : 'Quantidade. Anote quantos você está levando.')}</div><input type="number" step="any" inputmode="decimal" min="0" id="m-q" data-m="qtd" value="${esc(m.qtd)}"></div>
+    <div class="field"><div class="lblfala"><label>Foto (obrigatória)</label>${fala('Foto. Aperte o botão e tire uma foto do produto.')}</div><div class="photo-pick">
       ${m.thumb ? `<img src="${esc(m.thumb)}" alt="Foto escolhida">` : '<div class="ph">Sem foto ainda</div>'}
-      <div><input type="file" id="fotoMov" accept="image/*" capture="environment" hidden><button class="btn primary" data-act="fotoMov">${m.thumb?'Tirar outra foto':'Tirar foto'}</button>
+      <div><input type="file" id="fotoMov" accept="image/*" capture="environment" hidden><button class="btn primary" data-act="fotoMov">${m.thumb?'Tirar outra foto':'Tirar foto'}</button> ${fala('Tirar foto')}
       <div class="hint">Fotografe o produto com a quantidade que está ${ent?'recebendo':'levando'}.</div></div></div><div class="err" id="errMovFoto">${esc(m.err||'')}</div></div>
-    <div class="field"><label for="m-o">Observação (opcional)</label><input type="text" id="m-o" data-m="obs" value="${esc(m.obs)}" autocomplete="off" placeholder="Ex.: para a cerca do pasto 3"></div>
+    <div class="field"><div class="lblfala"><label for="m-o">Observação (opcional)</label>${fala('Observação. Se quiser, escreva para que vai usar o produto.')}</div><input type="text" id="m-o" data-m="obs" value="${esc(m.obs)}" autocomplete="off" placeholder="Ex.: para a cerca do pasto 3"></div>
     <div class="err" id="errMov" role="alert"></div>
-    <button class="btn primary" data-act="salvarMov" style="width:100%">Registrar ${ent?'entrada':'retirada'}</button></div>`;
+    <div class="duplo"><button class="btn primary" data-act="salvarMov">Registrar ${ent?'entrada':'retirada'}</button>${fala('Registrar ' + (ent ? 'entrada' : 'retirada') + '. Aperte para terminar.')}</div></div>`;
 }
 function equipeView(){
   if (!S.equipe.length) return `<div class="panel empty"><h2>${S.online ? 'Carregando…' : 'Sem internet'}</h2><p>${S.online ? '' : 'A equipe só pode ser editada com internet.'}</p></div>`;
@@ -692,6 +708,7 @@ $app.addEventListener('click', async ev => {
     try { await navigator.clipboard.writeText(S.listaTxt); toast('Lista copiada.'); } catch (e) {}
     render();
   }
+  else if (a === 'falar'){ falar(t.dataset.fala); }
   else if (a === 'cotTodos'){ listaProdutos().filter(low).forEach(p => S.cot.sel[p.id] = true); render(); }
   else if (a === 'cotLimpar'){ S.cot.sel = {}; render(); }
   else if (a === 'cotMontar'){ S.cot.texto = cotTexto(); render(); }
