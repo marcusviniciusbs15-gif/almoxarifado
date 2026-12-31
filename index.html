@@ -287,7 +287,7 @@ async function trocarLocal(id){
     await rpc('app_trocar_local', {p_token: await tok(), p_local:id});
     const novo = S.locais.find(l => l.id === id); S.local = novo;
     await kvSet('local:' + S.user.id, {local:S.local, locais:S.locais});
-    S.prods = (await kvGet(prodKey(S.user.id, id))) || []; S.hist = []; S.detail = null; S.draft = null; S.mov = null; S.q = ''; S.cat = '';
+    S.prods = (await kvGet(prodKey(S.user.id, id))) || []; S.hist = []; S.detail = null; S.draft = null; S.mov = null; S.q = ''; S.cat = ''; S.sem = semNovoPre(); if (S.tab === 'semen' && !semVisivel()) S.tab = 'resumo';
     S.conf = {pend:null, ultima:null, lista:[], res:null, vals:{}, tempos:{}, fotos:{}, fotoPid:null, fotoExtra:false, zoom:null, msg:'', enviada:null, carregando:false};
     render(); await refreshProdutos();
     if (S.tab === 'historico') await carregarHist();
@@ -1034,7 +1034,8 @@ async function addEmp(){
   catch (err) { S.msgEquipe = err.rede ? 'Sem internet.' : traduz(err.erro); render(); }
 }
 /* ---------- SÊMEN E NITROGÊNIO (Umuarama) ---------- */
-const semVisivel = () => S.user && (isAdmin() || (S.local && S.local.nome === 'Umuarama'));
+const SEM_LOCAIS = ['Umuarama', 'Sede da Alô Brasil'];
+const semVisivel = () => !!(S.user && S.local && SEM_LOCAIS.includes(S.local.nome));
 const SEM_TIPOS = {entrada:'Entrada', retirada:'Retirada', mudanca:'Mudança de caneca', perda:'Perda', contagem:'Contagem real'};
 const SEM_DIA = 86400;
 const semPorId = (lista, id) => (lista || []).find(x => x.id === id);
@@ -1070,7 +1071,7 @@ function semenView(){
   else if (s.sub === 'botijoes') corpo = semBotijoesView();
   else if (s.sub === 'nitro') corpo = semNitroView();
   else corpo = semHistView();
-  return `${s.msg ? `<div class="banner">${esc(s.msg)}</div>` : ''}${acoes}${nav}${corpo}`;
+  return `${s.msg ? `<div class="banner">${esc(s.msg)}</div>` : ''}<p class="hint" style="margin-bottom:10px">Sêmen e nitrogênio · <b>${esc(nomeLocal())}</b></p>${acoes}${nav}${corpo}`;
 }
 function semTourosView(){
   const d = S.sem.dados;
